@@ -1,3 +1,21 @@
+// Mouse-aim tuning: pixels of mouse travel (while pointer-locked) to reach full stick deflection.
+// e.g. 260px right = hard right turn. The aim point stays where you leave it (no auto-centering),
+// so the ship keeps turning until you bring the mouse back, like a virtual joystick.
+const MOUSE_FULL_DEFLECTION_PX = 260;
+const MOUSE_AIM_DEADZONE = 0.06;
+
+// Keyboard bindings: W/S throttle up/down, A/D strafe, arrows steer, Q/E roll (ship + camera)
+const KEYS_THROTTLE_UP = ['KeyW'];
+const KEYS_THROTTLE_DOWN = ['KeyS'];
+const KEYS_STRAFE_LEFT = ['KeyA'];
+const KEYS_STRAFE_RIGHT = ['KeyD'];
+const KEYS_STEER_LEFT = ['ArrowLeft'];
+const KEYS_STEER_RIGHT = ['ArrowRight'];
+const KEYS_STEER_UP = ['ArrowUp'];
+const KEYS_STEER_DOWN = ['ArrowDown'];
+const KEYS_ROLL_LEFT = ['KeyQ'];
+const KEYS_ROLL_RIGHT = ['KeyE'];
+
 export class InputManager {
   constructor({
     canvas,
@@ -44,10 +62,37 @@ export class InputManager {
     this.dragX = 0;
     this.dragY = 0;
 
+    // Pointer-locked mouse aim (desktop): accumulated virtual stick position, unit disc
+    this.mouseAimX = 0;
+    this.mouseAimY = 0;
+    this.pointerLocked = false;
+
     this._bindKeyboard();
     this._bindJoystick();
     this._bindTouchButtons();
     this._bindCanvasDrag();
+    this._bindPointerLock();
+  }
+
+  /** Capture the mouse for steering. Must be called from a user gesture (click/keypress). */
+  requestMouseCapture() {
+    if (!this.canvas.requestPointerLock || this.pointerLocked) return;
+    try {
+      const res = this.canvas.requestPointerLock();
+      // Newer browsers return a promise that rejects if the gesture didn't qualify
+      res?.catch?.(() => {});
+    } catch {
+      /* pointer lock unsupported (e.g. some mobile browsers) */
+    }
+  }
+
+  releaseMouseCapture() {
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock?.();
+  }
+
+  /** Current mouse aim point in [-1, 1] (for drawing the reticle), or null when not captured. */
+  getMouseAim() {
+    return this.pointerLocked ? { x: this.mouseAimX, y: this.mouseAimY } : null;
   }
 
   setFlightActive(active) {
@@ -58,20 +103,39 @@ export class InputManager {
       this.touchBrake = false;
       this.dragX = 0;
       this.dragY = 0;
+      this.releaseMouseCapture();
     }
+  }
+
+  _bindPointerLock() {
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.canvas;
+      // Re-center the aim whenever capture starts or ends so the ship doesn't jerk
+      this.mouseAimX = 0;
+      this.mouseAimY = 0;
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!this.pointerLocked || !this.flightActive) return;
+      this.mouseAimX += e.movementX / MOUSE_FULL_DEFLECTION_PX;
+      // Mouse up (negative movementY) = nose up
+      this.mouseAimY -= e.movementY / MOUSE_FULL_DEFLECTION_PX;
+      // Clamp to unit disc so diagonal aim isn't stronger than straight aim
+      const mag = Math.hypot(this.mouseAimX, this.mouseAimY);
+      if (mag > 1) {
+        this.mouseAimX /= mag;
+        this.mouseAimY /= mag;
+      }
+    });
   }
 
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         if (this.flightActive) e.preventDefault();
       }
       this.keys.add(e.code);
 
-      if (this.flightActive && !e.repeat) {
-        if (e.code === 'KeyQ') this.onBarrelRoll?.(-1);
-        if (e.code === 'KeyE') this.onBarrelRoll?.(1);
-      }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -217,6 +281,11 @@ export class InputManager {
   _bindCanvasDrag() {
     const el = this.canvas;
     el.addEventListener('pointerdown', (e) => {
+      // Desktop: clicking the viewport in flight captures the mouse instead of drag-steering
+      if (this.flightActive && e.pointerType === 'mouse') {
+        this.requestMouseCapture();
+        return;
+      }
       if (this.dragPointerId !== null) return;
       this.dragPointerId = e.pointerId;
       this.dragStart.x = e.clientX;
@@ -253,32 +322,35 @@ export class InputManager {
   }
 
   getState() {
-    let kx = 0;
-    let ky = 0;
+    const has = (codes) => codes.some((c) => this.keys.has(c));
+    const axis = (neg, pos) => (has(pos) ? 1 : 0) - (has(neg) ? 1 : 0);
 
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky -= 1;
+    // Mouse aim with a small deadzone, rescaled so motion past the deadzone starts from zero
+    let mx = 0;
+    let my = 0;
+    if (this.pointerLocked) {
+      const mag = Math.hypot(this.mouseAimX, this.mouseAimY);
+      if (mag > MOUSE_AIM_DEADZONE) {
+        const scaled = (mag - MOUSE_AIM_DEADZONE) / (1 - MOUSE_AIM_DEADZONE);
+        mx = (this.mouseAimX / mag) * scaled;
+        my = (this.mouseAimY / mag) * scaled;
+      }
+    }
 
-    // Combine keyboard, virtual thumbstick, and canvas drag smoothly
-    let steerX = Math.max(-1, Math.min(1, kx + this.stickX + this.dragX));
-    let steerY = Math.max(-1, Math.min(1, ky + this.stickY + this.dragY));
-
+    // Combine arrow keys, mouse aim, virtual thumbstick, and touch drag
+    const clamp1 = (v) => Math.max(-1, Math.min(1, v));
+    const steerX = clamp1(axis(KEYS_STEER_LEFT, KEYS_STEER_RIGHT) + mx + this.stickX + this.dragX);
+    let steerY = clamp1(axis(KEYS_STEER_DOWN, KEYS_STEER_UP) + my + this.stickY + this.dragY);
     if (this.invertY) steerY = -steerY;
 
-    const boost =
-      this.touchBoost ||
-      this.keys.has('ShiftLeft') ||
-      this.keys.has('ShiftRight') ||
-      this.keys.has('Space');
+    // +1 = W / touch Boost (throttle up), -1 = S / touch Brake (throttle down)
+    const throttle = clamp1(
+      axis(KEYS_THROTTLE_DOWN, KEYS_THROTTLE_UP) + (this.touchBoost ? 1 : 0) - (this.touchBrake ? 1 : 0)
+    );
+    const strafe = axis(KEYS_STRAFE_LEFT, KEYS_STRAFE_RIGHT);
+    // +1 = E (roll right / clockwise), -1 = Q (roll left)
+    const roll = axis(KEYS_ROLL_LEFT, KEYS_ROLL_RIGHT);
 
-    const brake =
-      this.touchBrake ||
-      this.keys.has('KeyC') ||
-      this.keys.has('ControlLeft') ||
-      this.keys.has('ControlRight');
-
-    return { steerX, steerY, boost, brake };
+    return { steerX, steerY, throttle, strafe, roll };
   }
 }

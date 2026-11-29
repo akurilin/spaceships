@@ -1,26 +1,87 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { createThrusterPlume } from './exhaustEffects.js';
 
+// Vertices per hull cross-section ring. 8 (the old octagon) read as blocky/faceted;
+// 36 gives smooth highlights while staying cheap.
+const RING_POINTS = 36;
+// Lofted hulls insert this many interpolated rings between each authored station,
+// following a Catmull-Rom curve, so the silhouette curves instead of kinking at stations.
+const LOFT_SMOOTH_STEPS = 5;
+
 /**
- * Builds a sculpted chamfered octagon cross-section ring (for sleek tapered aerospace fuselages).
- * Returns an array of 8 [x, y] points counter-clockwise in XY plane.
+ * Builds a smooth hard-surface cross-section ring (superellipse) for lofted fuselages.
+ * Same signature as the old chamfered octagon so every hull upgrades automatically:
+ * - w, h: overall width/height
+ * - chamfer: corner softness (0 = boxy, 0.5 = nearly elliptical)
+ * - yOffset: vertical shift of the ring
+ * - topNarrow: top edge width as a fraction of the bottom (tapered "chine" cross-section)
+ * Points run clockwise starting at the belly centre, so the UV seam hides underneath.
  */
 export function makeChamferedRectRing(w, h, chamfer = 0.25, yOffset = 0, topNarrow = 1.0) {
   const hw = w * 0.5;
   const hh = h * 0.5;
-  const tw = hw * topNarrow;
-  const cx = Math.min(hw, hh) * chamfer;
-  const cy = Math.min(hw, hh) * chamfer;
-  return [
-    [tw - cx, hh + yOffset],
-    [tw, hh - cy + yOffset],
-    [hw, -hh + cy + yOffset],
-    [hw - cx, -hh + yOffset],
-    [-hw + cx, -hh + yOffset],
-    [-hw, -hh + cy + yOffset],
-    [-tw, hh - cy + yOffset],
-    [-tw + cx, hh + yOffset]
-  ];
+  // chamfer 0 → exponent 8 (crisp rounded box); chamfer 0.5 → exponent 2 (ellipse)
+  const n = THREE.MathUtils.lerp(8, 2, THREE.MathUtils.clamp(chamfer / 0.5, 0, 1));
+  const e = 2 / n;
+  const pts = [];
+  for (let i = 0; i < RING_POINTS; i++) {
+    const theta = -Math.PI / 2 - (i / RING_POINTS) * Math.PI * 2;
+    const c = Math.cos(theta);
+    const sn = Math.sin(theta);
+    const y = hh * Math.sign(sn) * Math.pow(Math.abs(sn), e);
+    // Taper the upper half smoothly toward topNarrow
+    const taper = THREE.MathUtils.lerp(1, topNarrow, THREE.MathUtils.smoothstep(y, -hh, hh));
+    const x = hw * taper * Math.sign(c) * Math.pow(Math.abs(c), e);
+    pts.push([x, y + yOffset]);
+  }
+  return pts;
+}
+
+/** Catmull-Rom interpolation of matching ring vertices between stations (z stays linear). */
+function smoothStations(stations, steps) {
+  if (steps <= 1 || stations.length < 2) return stations;
+  const out = [];
+  const ringLen = stations[0].ring.length;
+  const get = (i) => stations[THREE.MathUtils.clamp(i, 0, stations.length - 1)];
+  const cr = (p0, p1, p2, p3, t) => {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+  };
+  for (let s = 0; s < stations.length - 1; s++) {
+    const s0 = get(s - 1);
+    const s1 = get(s);
+    const s2 = get(s + 1);
+    const s3 = get(s + 2);
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps;
+      const ring = [];
+      for (let i = 0; i < ringLen; i++) {
+        ring.push([
+          cr(s0.ring[i][0], s1.ring[i][0], s2.ring[i][0], s3.ring[i][0], t),
+          cr(s0.ring[i][1], s1.ring[i][1], s2.ring[i][1], s3.ring[i][1], t)
+        ]);
+      }
+      out.push({ z: THREE.MathUtils.lerp(s1.z, s2.z, t), ring });
+    }
+  }
+  out.push(stations[stations.length - 1]);
+  return out;
+}
+
+/** Average normals of the duplicated seam column so lofted surfaces have no visible crease. */
+function weldSeamNormals(geo, numStations, stride) {
+  const nrm = geo.attributes.normal;
+  const v = new THREE.Vector3();
+  for (let s = 0; s < numStations; s++) {
+    const a = s * stride;
+    const b = s * stride + stride - 1;
+    v.set(nrm.getX(a) + nrm.getX(b), nrm.getY(a) + nrm.getY(b), nrm.getZ(a) + nrm.getZ(b)).normalize();
+    nrm.setXYZ(a, v.x, v.y, v.z);
+    nrm.setXYZ(b, v.x, v.y, v.z);
+  }
+  nrm.needsUpdate = true;
 }
 
 /**
@@ -28,7 +89,11 @@ export function makeChamferedRectRing(w, h, chamfer = 0.25, yOffset = 0, topNarr
  * stations = [{ z, ring: [[x, y], ...] }, ...] ordered from aft (+Z) to nose (-Z) or vice versa.
  * Every ring must have the same vertex count. Produces clean non-inverted outward normals & UVs!
  */
-export function createLoftedHull(stations, { capStart = true, capEnd = true, uvScale = 0.25 } = {}) {
+export function createLoftedHull(
+  authoredStations,
+  { capStart = true, capEnd = true, uvScale = 0.25, smoothSteps = LOFT_SMOOTH_STEPS } = {}
+) {
+  const stations = smoothStations(authoredStations, smoothSteps);
   const numStations = stations.length;
   const ringLen = stations[0].ring.length;
 
@@ -111,6 +176,7 @@ export function createLoftedHull(stations, { capStart = true, capEnd = true, uvS
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  weldSeamNormals(geo, numStations, stride);
   return geo;
 }
 
@@ -118,6 +184,10 @@ export function createLoftedHull(stations, { capStart = true, capEnd = true, uvS
  * Builds a true swept airfoil-profile wing mesh extending along +X (or -X if mirrored=true).
  * Smoothly tapers chord, thickness, and sweep from root to wingtip with beveled leading/trailing edges.
  */
+// Points around the resampled airfoil profile
+const AIRFOIL_POINTS = 32;
+const WING_SPAN_REFINE = 3;
+
 export function createSweptAirfoilWing({
   side = 1,
   span = 5.6,
@@ -129,8 +199,8 @@ export function createSweptAirfoilWing({
   dihedralY = -0.18,
   segments = 6
 }) {
-  // Airfoil cross-section normalized in local (z, y) coordinates (counter-clockwise around +X)
-  const airfoilProfile = [
+  // Airfoil cross-section control points in local (z, y) coordinates
+  const airfoilControl = [
     [-0.5, 0.0], // sharp leading edge
     [-0.36, 0.42],
     [-0.1, 0.5], // thickest cambered upper spar
@@ -141,6 +211,19 @@ export function createSweptAirfoilWing({
     [-0.1, -0.38],
     [-0.36, -0.32]
   ];
+  // Resample the 9 control points into a smooth closed curve so the wing surface catches
+  // continuous highlights instead of showing 9 flat facets
+  const airfoilProfile = new THREE.CatmullRomCurve3(
+    airfoilControl.map(([z, y]) => new THREE.Vector3(z, y, 0)),
+    true,
+    'centripetal'
+  )
+    .getSpacedPoints(AIRFOIL_POINTS)
+    .slice(0, AIRFOIL_POINTS)
+    .map((p) => [p.x, p.y]);
+
+  // Spanwise refinement so taper/sweep reads as a smooth surface
+  segments *= WING_SPAN_REFINE;
 
   const ringLen = airfoilProfile.length;
   const positions = [];
@@ -294,17 +377,8 @@ export function createDetailedThruster({
   chamber.position.z = length * 0.32;
   g.add(chamber);
 
-  const coreGlow = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.68, 20), mats.glowMat);
-  coreGlow.position.z = length * 0.24;
-  g.add(coreGlow);
-
-  // Inner concentric hot plasma halo ring
-  const innerRing = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.52, radius * 0.045, 8, 20),
-    mats.glowMat
-  );
-  innerRing.position.z = length * 0.36;
-  g.add(innerRing);
+  // (The glowing nozzle face now comes from the plume assembly below, replacing the old
+  // flat MeshBasic disc + glowing torus that read as cartoonish.)
 
   // 4. Volumetric flickering exhaust plume
   const plume = createThrusterPlume({
@@ -313,7 +387,8 @@ export function createDetailedThruster({
     coreColor: plumeOpts.coreColor,
     outerColor: plumeOpts.outerColor
   });
-  plume.position.z = length * 0.35;
+  // Nozzle face sits inside the combustion chamber; gas flows aft from there
+  plume.position.z = length * 0.3;
   g.add(plume);
   plumes.push(plume);
 
@@ -544,4 +619,91 @@ export function createPressurizedTank(radius, length, mats) {
     g.add(strap);
   }
   return g;
+}
+
+/*
+ * ---------------------------------------------------------------------------
+ * Geometry refinement pass
+ * ---------------------------------------------------------------------------
+ * Ship builders author parts with quick primitives (BoxGeometry, 8–12 sided cylinders...).
+ * Those read as blocky "Lego" up close. This pass walks a finished ship and swaps each
+ * primitive for a smoother equivalent with the same dimensions:
+ *   Box      → RoundedBox (bevelled edges catch rim light like machined panels)
+ *   Cylinder / Cone / Torus / Sphere / Capsule / Lathe / Tube → higher segment counts
+ * Geometries that had transforms baked in (e.g. geo.rotateX) are detected by comparing
+ * bounding boxes and left untouched, so nothing moves.
+ */
+const REFINE_MIN_RADIAL = 40;
+const REFINE_MIN_TORUS_TUBULAR = 64;
+const REFINE_MIN_TUBE_RADIAL = 12;
+// Bevel radius as a fraction of a box's smallest dimension
+const BOX_BEVEL_FRACTION = 0.18;
+
+function sameBounds(a, b) {
+  a.computeBoundingBox();
+  b.computeBoundingBox();
+  const EPS = 1e-3;
+  return a.boundingBox.min.distanceTo(b.boundingBox.min) < EPS && a.boundingBox.max.distanceTo(b.boundingBox.max) < EPS;
+}
+
+function refinedVersion(geo) {
+  const p = geo.parameters;
+  if (!p) return null;
+  switch (geo.type) {
+    case 'BoxGeometry': {
+      const minDim = Math.min(p.width, p.height, p.depth);
+      return new RoundedBoxGeometry(p.width, p.height, p.depth, 3, minDim * BOX_BEVEL_FRACTION);
+    }
+    case 'CylinderGeometry':
+      if (p.radialSegments >= REFINE_MIN_RADIAL) return null;
+      return new THREE.CylinderGeometry(
+        p.radiusTop, p.radiusBottom, p.height, REFINE_MIN_RADIAL,
+        p.heightSegments, p.openEnded, p.thetaStart, p.thetaLength
+      );
+    case 'ConeGeometry':
+      if (p.radialSegments >= REFINE_MIN_RADIAL) return null;
+      return new THREE.ConeGeometry(
+        p.radius, p.height, REFINE_MIN_RADIAL, p.heightSegments, p.openEnded, p.thetaStart, p.thetaLength
+      );
+    case 'TorusGeometry':
+      if (p.tubularSegments >= REFINE_MIN_TORUS_TUBULAR && p.radialSegments >= 16) return null;
+      return new THREE.TorusGeometry(
+        p.radius, p.tube, Math.max(16, p.radialSegments), Math.max(REFINE_MIN_TORUS_TUBULAR, p.tubularSegments), p.arc
+      );
+    case 'SphereGeometry':
+      if (p.widthSegments >= 32) return null;
+      return new THREE.SphereGeometry(
+        p.radius, 32, 24, p.phiStart, p.phiLength, p.thetaStart, p.thetaLength
+      );
+    case 'CapsuleGeometry':
+      if (p.radialSegments >= 32) return null;
+      return new THREE.CapsuleGeometry(p.radius, p.height ?? p.length, 8, 32);
+    case 'LatheGeometry':
+      if (p.segments >= 48) return null;
+      return new THREE.LatheGeometry(p.points, 48, p.phiStart, p.phiLength);
+    case 'TubeGeometry':
+      if (p.radialSegments >= REFINE_MIN_TUBE_RADIAL) return null;
+      return new THREE.TubeGeometry(p.path, Math.max(p.tubularSegments, 32), p.radius, REFINE_MIN_TUBE_RADIAL, p.closed);
+    default:
+      return null;
+  }
+}
+
+export function refineShipGeometry(root) {
+  const cache = new Map(); // shared source geometry → refined replacement (or null)
+  root.traverse((obj) => {
+    if (!obj.isMesh || obj.isInstancedMesh || !obj.geometry) return;
+    const src = obj.geometry;
+    if (!cache.has(src)) {
+      let next = refinedVersion(src);
+      if (next && !sameBounds(src, next)) {
+        next.dispose();
+        next = null;
+      }
+      cache.set(src, next);
+    }
+    const next = cache.get(src);
+    if (next) obj.geometry = next;
+  });
+  for (const [src, next] of cache) if (next) src.dispose();
 }

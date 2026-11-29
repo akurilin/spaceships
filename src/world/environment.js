@@ -305,17 +305,32 @@ function createCurvedHullDebrisGeometry() {
   return geo;
 }
 
+// Dead ring gates: fraction of the ring that survived (radians = fraction × 2π), and how
+// many structural pieces have been torn away
+const GATE_ARC_MIN = 0.55;
+const GATE_ARC_MAX = 0.85;
+const GATE_MISSING_CLAMP_CHANCE = 0.3;
+const GATE_MISSING_RIB_CHANCE = 0.22;
+// Damaged clamp modules sit slightly askew (max radians of twist)
+const GATE_CLAMP_WARP = 0.14;
+// Inert motion of the wrecks: radians/sec of tumble and units/sec of drift
+const GATE_TUMBLE_RATE = 0.012;
+const GATE_DRIFT_SPEED = 0.35;
+
 /**
- * Builds a HYPERREALISTIC Colossal Industrial Ring Gate directly inspired by
- * HX_MzeWWMAEtItf.jpg & HX_MzeiWMAAiOPS.jpg!
- * Features multi-layered concentric structural trusses, stepped tiered clamp modules with
- * warm illuminated bay windows, fuel silos, radiator arrays, and towering spire masts!
+ * Builds a colossal DEAD ring gate (inspired by HX_MzeWWMAEtItf.jpg & HX_MzeiWMAAiOPS.jpg):
+ * a fractured, powered-down megastructure drifting as debris. No lights, no energy track,
+ * missing clamps and ribs, twisted modules, torn girders at the break.
  */
-function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 44, broken = false) {
+function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 1) {
   const gate = new THREE.Group();
-  const arc = broken ? Math.PI * 1.58 : Math.PI * 2;
-  const innerGlowMat = new THREE.MeshBasicMaterial({ color: accentHex });
-  const warmLightMat = new THREE.MeshBasicMaterial({ color: 0xffd57a });
+  // Small deterministic LCG so each wreck is different but stable between sector loads
+  let state = (seed * 2654435761) >>> 0;
+  const rand = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const arc = Math.PI * 2 * THREE.MathUtils.lerp(GATE_ARC_MIN, GATE_ARC_MAX, rand());
 
   // 1. Concentric Triple-Ring Structural Skeleton:
   // Outer heavy armored torus casing
@@ -335,7 +350,7 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 
     gate.add(flankRing);
   }
 
-  // Inner armored conduit ring + blazing energy track
+  // Inner armored conduit ring + long-dead (unlit, scorched) energy track
   const innerArmor = new THREE.Mesh(
     new THREE.TorusGeometry(radius - 3.6, 1.15, 10, 72, arc),
     gunmetalMat
@@ -344,14 +359,15 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 
 
   const energyRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius - 4.75, 0.72, 12, 128, arc),
-    innerGlowMat
+    darkMat
   );
   gate.add(energyRing);
 
   // 2. Dense Radial Structural Truss Ribs (40 radial cross-beams inside the ring trench!)
-  const ribCount = broken ? 30 : 40;
+  const ribCount = 36;
   const ribGeo = new THREE.BoxGeometry(6.2, 0.75, 7.6);
   for (let i = 0; i < ribCount; i++) {
+    if (rand() < GATE_MISSING_RIB_CHANCE) continue;
     const a = (i / ribCount) * arc;
     const rib = new THREE.Mesh(ribGeo, i % 3 === 0 ? gunmetalMat : darkMat);
     rib.position.set(Math.cos(a) * radius, Math.sin(a) * radius, 0);
@@ -360,12 +376,17 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 
   }
 
   // 3. Monumental Stepped Armor Clamp Superstructures, Silos, Windows & Antenna Spires!
-  const clampCount = broken ? 11 : 14;
+  const clampCount = 12;
   for (let i = 0; i < clampCount; i++) {
+    if (rand() < GATE_MISSING_CLAMP_CHANCE) continue;
     const a = (i / clampCount) * arc;
     const mod = new THREE.Group();
     mod.position.set(Math.cos(a) * (radius + 0.5), Math.sin(a) * (radius + 0.5), 0);
-    mod.rotation.z = a;
+    mod.rotation.set(
+      (rand() - 0.5) * GATE_CLAMP_WARP,
+      (rand() - 0.5) * GATE_CLAMP_WARP,
+      a + (rand() - 0.5) * GATE_CLAMP_WARP
+    );
 
     // Stepped tiered armor housing (wide base + narrower upper superstructure = real sci-fi scale!)
     const baseBlock = new THREE.Mesh(new THREE.BoxGeometry(8.6, 6.4, 11.2), hullMat);
@@ -382,9 +403,9 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 
       mod.add(fin);
     }
 
-    // Tiny illuminated warm hangar bay strip (instantly conveys massive scale!)
+    // Dark, gutted hangar bay recess (once lit, now dead)
     if (i % 2 === 0) {
-      const bay = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 5.2), warmLightMat);
+      const bay = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 5.2), darkMat);
       bay.position.set(-4.35, 0, 0);
       mod.add(bay);
     }
@@ -415,7 +436,8 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 
       mod.add(cross);
 
       if (sp === 0) {
-        const tipBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), innerGlowMat);
+        // Burnt-out aviation beacon housing
+        const tipBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), darkMat);
         tipBeacon.position.set(4.5 + spireLen * 0.96, (sp - 0.35) * 2.4, (sp - 0.5) * 4.2);
         mod.add(tipBeacon);
       }
@@ -424,20 +446,20 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, accentHex, radius = 
     gate.add(mod);
   }
 
-  // 4. Jagged exposed structural girders at fractured ends of broken derelict gates!
-  if (broken) {
+  // 4. Jagged exposed structural girders at both fractured ends
+  {
     for (const endAngle of [0, arc]) {
       for (let g = 0; g < 4; g++) {
         const girder = new THREE.Mesh(new THREE.BoxGeometry(0.9, 9 + g * 3.5, 1.1), gunmetalMat);
         const rOff = radius + (g - 1.5) * 2.1;
         girder.position.set(Math.cos(endAngle) * rOff, Math.sin(endAngle) * rOff, (g - 1.5) * 1.9);
-        girder.rotation.z = endAngle + (g - 1.5) * 0.12;
+        girder.rotation.z = endAngle + (g - 1.5) * 0.12 + (rand() - 0.5) * 0.5;
         gate.add(girder);
       }
     }
   }
 
-  return { group: gate, radius, innerGlowMat };
+  return { group: gate, radius };
 }
 
 /**
@@ -610,7 +632,6 @@ export class SpaceEnvironment {
 
     this._dummy = new THREE.Object3D();
     this._tmpVec = new THREE.Vector3();
-    this.gateCooldowns = new Map();
 
     // Shared GPU uniforms for seamless spherical horizon dissolve (zero pop-in!)
     this.horizonUniforms = {
@@ -817,7 +838,6 @@ export class SpaceEnvironment {
     this._clearGroup(this.celestialGroup);
     this._clearGroup(this.megaGroup);
     this.gates.length = 0;
-    this.gateCooldowns.clear();
 
     const sunDir = new THREE.Vector3(...sector.sky.sunDir).normalize();
 
@@ -878,30 +898,24 @@ export class SpaceEnvironment {
       metalness: 0.86
     });
 
-    // Scenic Ring Gate slalom circuit starting right ahead of launch heading (-Z)
+    // Dead ring-gate wrecks scattered ahead of the launch heading (-Z), tilted at odd angles
     const gateSpecs = [
-      { pos: [0, 4, -148], rot: [0.06, 0.12, 0.0], r: 42, broken: false },
-      { pos: [-78, 28, -325], rot: [-0.08, 0.46, 0.12], r: 44, broken: true },
-      { pos: [65, -12, -495], rot: [0.1, -0.38, -0.1], r: 46, broken: false },
-      { pos: [175, 42, -265], rot: [0.04, -1.12, 0.08], r: 42, broken: true },
-      { pos: [-160, -26, -115], rot: [-0.05, 1.05, -0.06], r: 44, broken: false }
+      { pos: [0, 4, -148], rot: [0.22, 0.12, 0.4], r: 42 },
+      { pos: [-78, 28, -325], rot: [-0.38, 0.46, 1.9], r: 44 },
+      { pos: [65, -12, -495], rot: [0.5, -0.38, -0.9], r: 46 },
+      { pos: [175, 42, -265], rot: [0.14, -1.12, 2.6], r: 42 },
+      { pos: [-160, -26, -115], rot: [-0.45, 1.05, -2.2], r: 44 }
     ];
 
     gateSpecs.forEach((spec, idx) => {
-      const built = createHyperRingGate(
-        megaHullMat,
-        megaDarkMat,
-        megaGunmetalMat,
-        sector.megaAccent,
-        spec.r,
-        spec.broken
-      );
+      const built = createHyperRingGate(megaHullMat, megaDarkMat, megaGunmetalMat, spec.r, idx + 7);
       built.group.position.set(...spec.pos);
       built.group.rotation.set(...spec.rot);
       built.id = idx;
-      built.baseAccent = new THREE.Color(sector.megaAccent);
-      built.pulse = 0;
-      built.spinSpeed = (idx % 2 === 0 ? 1 : -1) * 0.045;
+      // Slow inert tumble about an arbitrary axis + a barely perceptible drift, like debris
+      built.tumbleAxis = new THREE.Vector3(Math.sin(idx * 2.1), Math.cos(idx * 1.3), Math.sin(idx * 0.7 + 1)).normalize();
+      built.tumbleRate = GATE_TUMBLE_RATE * (idx % 2 === 0 ? 1 : -0.7);
+      built.driftVel = new THREE.Vector3(Math.cos(idx * 1.7), Math.sin(idx * 0.9) * 0.4, Math.sin(idx * 1.7)).multiplyScalar(GATE_DRIFT_SPEED);
       this.megaGroup.add(built.group);
       this.gates.push(built);
     });
@@ -942,7 +956,7 @@ export class SpaceEnvironment {
     }
   }
 
-  update(dt, playerPos, onGatePass) {
+  update(dt, playerPos) {
     // 1. Planetary parallax
     if (this.heroPlanetObj) {
       this.heroPlanetObj.group.position.set(
@@ -961,25 +975,11 @@ export class SpaceEnvironment {
       this.secondMoonObj.planet.rotation.y -= dt * 0.014;
     }
 
-    // 2. Ring gates slow spin & pass detection
+    // 2. Dead ring gates: inert debris tumbling and drifting. Not checkpoints — flying
+    // through one deliberately triggers nothing.
     for (const gate of this.gates) {
-      gate.group.rotation.z += gate.spinSpeed * dt;
-      if (gate.pulse > 0) {
-        gate.pulse = Math.max(0, gate.pulse - dt * 1.4);
-        gate.innerGlowMat.color.copy(gate.baseAccent).lerp(new THREE.Color(0xffffff), gate.pulse * 0.85);
-      }
-
-      const cd = this.gateCooldowns.get(gate.id) || 0;
-      if (cd > 0) {
-        this.gateCooldowns.set(gate.id, cd - dt);
-      } else {
-        const dist = gate.group.position.distanceTo(playerPos);
-        if (dist < gate.radius * 0.82) {
-          gate.pulse = 1.0;
-          this.gateCooldowns.set(gate.id, 3.5);
-          if (onGatePass) onGatePass(gate);
-        }
-      }
+      gate.group.rotateOnWorldAxis(gate.tumbleAxis, gate.tumbleRate * dt);
+      gate.group.position.addScaledVector(gate.driftVel, dt);
     }
 
     // Keep horizon dissolve centered spherically on the player's ship

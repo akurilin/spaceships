@@ -1,10 +1,41 @@
 import * as THREE from 'three';
 
+// Throttle lever position (0..1) that corresponds to cruise speed.
+// 0 → brakeSpeed, THROTTLE_CRUISE → cruiseSpeed, 1 → boostSpeed (piecewise linear).
+export const THROTTLE_CRUISE = 0.45;
+// Lever travel per second while W/S is held (full sweep 0→1 in ~1.4s)
+const THROTTLE_LEVER_RATE = 0.7;
+// Lever position above which we treat the ship as boosting (camera FOV kick, reticle)
+export const BOOST_THRESHOLD = 0.85;
+// Lateral strafe speed (A/D) as a fraction of cruise speed, plus visual lean into the slide
+const STRAFE_SPEED_FRACTION = 0.55;
+const STRAFE_BANK = 0.32;
+// Q/E roll: max roll rate (rad/s) and how quickly it spins up / settles (1/s)
+const ROLL_RATE = 1.9;
+const ROLL_RESPONSE = 6.0;
+
+/*
+ * Orientation model
+ * -----------------
+ *   bodyQuaternion  — the craft's real attitude. Steering yaws/pitches about the ship's OWN
+ *                     axes and Q/E rolls about its own forward axis, so after rolling, "mouse
+ *                     up" still means "nose up" relative to the cockpit. The chase camera is
+ *                     locked to this frame, so Q/E rotates the whole view with the ship.
+ *   quaternion      — what the ship mesh shows: body attitude plus cosmetic banking into
+ *                     turns/strafes and the touch barrel-roll spin. The camera ignores these,
+ *                     so the horizon only rotates when the pilot actually rolls.
+ */
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+
 export class FlightController {
   constructor(handlingConfig) {
     this.position = new THREE.Vector3(0, 0, 20);
     this.velocity = new THREE.Vector3(0, 0, -40);
-    this.quaternion = new THREE.Quaternion();
+    this.bodyQuaternion = new THREE.Quaternion(); // true attitude (camera follows this)
+    this.quaternion = new THREE.Quaternion(); // body + cosmetic bank (ship mesh shows this)
+    this.smoothRoll = 0;
 
     this.yaw = 0;
     this.pitch = 0;
@@ -13,7 +44,9 @@ export class FlightController {
     this.smoothSteerX = 0;
     this.smoothSteerY = 0;
     this.speed = handlingConfig.cruiseSpeed;
-    this.throttleNorm = 0.45; // 0 = brake, 0.45 = cruise, 1.0 = full boost
+    this.throttleNorm = THROTTLE_CRUISE; // smoothed lever, drives plume size & HUD bar
+    this.throttleSetting = THROTTLE_CRUISE; // raw lever position set by W/S
+    this.smoothStrafe = 0;
 
     // Barrel roll animation state
     this.rollTimer = 0;
@@ -24,6 +57,7 @@ export class FlightController {
     this.config = { ...handlingConfig };
 
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._tmpQuat = new THREE.Quaternion();
     this._forward = new THREE.Vector3();
     this._right = new THREE.Vector3();
     this._desiredVel = new THREE.Vector3();
@@ -42,10 +76,14 @@ export class FlightController {
     this.smoothSteerX = 0;
     this.smoothSteerY = 0;
     this.speed = this.config.cruiseSpeed;
-    this.throttleNorm = 0.45;
+    this.throttleNorm = THROTTLE_CRUISE;
+    this.throttleSetting = THROTTLE_CRUISE;
+    this.smoothStrafe = 0;
+    this.smoothRoll = 0;
     this.rollTimer = 0;
     this.extraRollAngle = 0;
     this._deflectVel.set(0, 0, 0);
+    this.bodyQuaternion.identity();
     this._syncQuaternion();
     this.velocity.set(0, 0, -this.speed);
   }
@@ -66,6 +104,9 @@ export class FlightController {
     this.extraRollAngle = 0;
     this.throttleNorm = 0.35;
     this.speed = this.config.cruiseSpeed;
+    // Hangar showcase still uses simple euler hover angles
+    this._euler.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.bodyQuaternion.setFromEuler(this._euler);
     this._syncQuaternion();
   }
 
@@ -77,20 +118,23 @@ export class FlightController {
     this.smoothSteerX += (input.steerX - this.smoothSteerX) * steerSmooth;
     this.smoothSteerY += (input.steerY - this.smoothSteerY) * steerSmooth;
 
-    // 2. Yaw and clamped Pitch (prevents disorienting gimbal inversions)
-    // steerX > 0 turns right (decreases yaw around +Y)
-    this.yaw -= this.smoothSteerX * cfg.yawRate * dt;
-    // steerY > 0 pitches nose UP (increases pitch around +X)
-    this.pitch += this.smoothSteerY * cfg.pitchRate * dt;
-    this.pitch = THREE.MathUtils.clamp(this.pitch, -1.24, 1.24);
+    // 2. Rotate the body about its OWN axes (6-DOF): steering X → yaw about local up,
+    // steering Y → pitch about local right, Q/E → roll about local forward. No pitch clamp
+    // or auto-levelling: in space there is no "up", and the camera rolls with you.
+    this.smoothRoll += ((input.roll || 0) - this.smoothRoll) * (1 - Math.exp(-ROLL_RESPONSE * dt));
+    // steerX > 0 turns right (negative rotation about +Y)
+    this._applyLocalRotation(AXIS_Y, -this.smoothSteerX * cfg.yawRate * dt);
+    // steerY > 0 pitches nose UP (positive rotation about +X)
+    this._applyLocalRotation(AXIS_X, this.smoothSteerY * cfg.pitchRate * dt);
+    // roll > 0 (E) rolls clockwise as seen from the cockpit (negative rotation about +Z, the aft axis)
+    this._applyLocalRotation(AXIS_Z, -this.smoothRoll * ROLL_RATE * dt);
+    this.bodyQuaternion.normalize();
 
-    // Gentle subtle pitch leveling only when stick is completely centered and pitch is shallow
-    if (Math.abs(input.steerY) < 0.03 && Math.abs(this.pitch) < 0.14) {
-      this.pitch *= Math.exp(-0.55 * dt);
-    }
+    // Strafe input eases in/out so A/D slides feel weighty rather than twitchy
+    this.smoothStrafe += ((input.strafe || 0) - this.smoothStrafe) * (1 - Math.exp(-4.0 * dt));
 
-    // 3. Natural expressive visual banking into turns
-    const targetBank = -this.smoothSteerX * cfg.maxBank;
+    // 3. Natural expressive visual banking into turns (and a lighter lean into strafes)
+    const targetBank = -this.smoothSteerX * cfg.maxBank - this.smoothStrafe * STRAFE_BANK;
     const bankAlpha = 1 - Math.exp(-cfg.rollRate * dt);
     this.bank += (targetBank - this.bank) * bankAlpha;
 
@@ -107,30 +151,33 @@ export class FlightController {
       this.extraRollAngle = 0;
     }
 
-    // 5. Smooth throttle & speed curve
-    let targetSpeed = cfg.cruiseSpeed;
-    let targetThrottle = 0.48;
-    if (input.boost) {
-      targetSpeed = cfg.boostSpeed;
-      targetThrottle = 1.0;
-    } else if (input.brake) {
-      targetSpeed = cfg.brakeSpeed;
-      targetThrottle = 0.14;
-    }
+    // 5. Persistent throttle lever: W/S nudge it and it stays where you leave it
+    this.throttleSetting = THREE.MathUtils.clamp(
+      this.throttleSetting + (input.throttle || 0) * THROTTLE_LEVER_RATE * dt,
+      0,
+      1
+    );
+    const s = this.throttleSetting;
+    const targetSpeed =
+      s < THROTTLE_CRUISE
+        ? THREE.MathUtils.lerp(cfg.brakeSpeed, cfg.cruiseSpeed, s / THROTTLE_CRUISE)
+        : THREE.MathUtils.lerp(cfg.cruiseSpeed, cfg.boostSpeed, (s - THROTTLE_CRUISE) / (1 - THROTTLE_CRUISE));
 
-    const accelRate = input.boost ? 3.8 : 2.9;
+    const accelRate = targetSpeed > this.speed ? 3.2 : 2.9;
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-accelRate * dt));
-    this.throttleNorm += (targetThrottle - this.throttleNorm) * (1 - Math.exp(-5.0 * dt));
+    this.throttleNorm += (s - this.throttleNorm) * (1 - Math.exp(-5.0 * dt));
 
     // 6. Compose orientation & integrate fluid velocity with light momentum drift
     this._syncQuaternion();
 
-    this._forward.set(0, 0, -1).applyQuaternion(this.quaternion);
-    this._right.set(1, 0, 0).applyQuaternion(this.quaternion);
+    // Thrust follows the true attitude (cosmetic bank must not tilt the strafe direction)
+    this._forward.set(0, 0, -1).applyQuaternion(this.bodyQuaternion);
+    this._right.set(1, 0, 0).applyQuaternion(this.bodyQuaternion);
 
     this._desiredVel.copy(this._forward).multiplyScalar(this.speed);
-    if (lateralKick !== 0) {
-      this._desiredVel.addScaledVector(this._right, lateralKick);
+    const lateral = lateralKick + this.smoothStrafe * cfg.cruiseSpeed * STRAFE_SPEED_FRACTION;
+    if (lateral !== 0) {
+      this._desiredVel.addScaledVector(this._right, lateral);
     }
 
     const velLerp = 1 - Math.exp(-5.4 * dt);
@@ -146,12 +193,24 @@ export class FlightController {
     this.position.addScaledVector(this._deflectVel, dt);
   }
 
+  _applyLocalRotation(axis, angle) {
+    if (angle === 0) return;
+    // Post-multiply = rotate about the body's local axis
+    this.bodyQuaternion.multiply(this._tmpQuat.setFromAxisAngle(axis, angle));
+  }
+
+  /** Ship mesh attitude = body attitude + cosmetic bank/barrel-roll about local forward. */
   _syncQuaternion() {
-    this._euler.set(this.pitch, this.yaw, this.bank + this.extraRollAngle, 'YXZ');
-    this.quaternion.setFromEuler(this._euler);
+    this.quaternion
+      .copy(this.bodyQuaternion)
+      .multiply(this._tmpQuat.setFromAxisAngle(AXIS_Z, this.bank + this.extraRollAngle));
+  }
+
+  get isBoosting() {
+    return this.throttleSetting > BOOST_THRESHOLD;
   }
 
   getForward(target = new THREE.Vector3()) {
-    return target.set(0, 0, -1).applyQuaternion(this.quaternion);
+    return target.set(0, 0, -1).applyQuaternion(this.bodyQuaternion);
   }
 }

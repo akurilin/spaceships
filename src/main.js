@@ -15,13 +15,29 @@ import { FlightController } from './flight/flightController.js';
 import { CameraRig } from './flight/cameraRig.js';
 import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
+import { PerfOverlay } from './debug/perfOverlay.js';
 
-// Subtle painterly vignette + warm concept-art color grade post-pass
-const PainterlyGradeShader = {
+// Dark gothic grade: desaturated, crushed blacks, cold shadows / bone-tinted highlights,
+// heavy vignette and film grain. Applied after bloom so every sector shares the mood.
+const GRADE_SATURATION = 0.72; // 1 = untouched, 0 = monochrome
+const GRADE_CONTRAST_GAMMA = 1.18; // >1 sinks the shadows and mids
+const GRADE_VIGNETTE = 1.05; // strength of the corner falloff
+const GRADE_VIGNETTE_FLOOR = 0.22; // darkest the corners can get (multiplier)
+const GRADE_GRAIN = 0.035;
+
+const GothicGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTint: { value: new THREE.Vector3(1.03, 1.0, 0.96) },
-    uTime: { value: 0 }
+    uTime: { value: 0 },
+    uSaturation: { value: GRADE_SATURATION },
+    uGamma: { value: GRADE_CONTRAST_GAMMA },
+    uVignette: { value: GRADE_VIGNETTE },
+    uVignetteFloor: { value: GRADE_VIGNETTE_FLOOR },
+    uGrain: { value: GRADE_GRAIN },
+    // Split-tone targets: shadows lean cold iron-blue, highlights lean old bone/parchment
+    uShadowTone: { value: new THREE.Vector3(0.78, 0.86, 1.0) },
+    uHighlightTone: { value: new THREE.Vector3(1.04, 0.99, 0.9) }
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -31,10 +47,16 @@ const PainterlyGradeShader = {
     }
   `,
   fragmentShader: /* glsl */ `
-    precision mediump float;
     uniform sampler2D tDiffuse;
     uniform vec3 uTint;
     uniform float uTime;
+    uniform float uSaturation;
+    uniform float uGamma;
+    uniform float uVignette;
+    uniform float uVignetteFloor;
+    uniform float uGrain;
+    uniform vec3 uShadowTone;
+    uniform vec3 uHighlightTone;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -45,13 +67,22 @@ const PainterlyGradeShader = {
       vec4 texel = texture2D(tDiffuse, vUv);
       vec3 col = texel.rgb * uTint;
 
-      // Soft cinematic vignette
-      vec2 centered = vUv - 0.5;
-      float vig = 1.0 - dot(centered, centered) * 0.42;
-      col *= clamp(vig, 0.65, 1.0);
+      // Drain colour, then sink shadows/mids with a gamma curve (highlights survive)
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      col = pow(max(col, 0.0), vec3(uGamma));
 
-      // Subtle print/film grain evoking classic painted sci-fi covers
-      float grain = (hash(vUv * 640.0 + fract(uTime)) - 0.5) * 0.022;
+      // Split-tone by brightness
+      float l = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+      col *= mix(uShadowTone, uHighlightTone, smoothstep(0.05, 0.6, l));
+
+      // Heavy oval vignette closing in from the corners
+      vec2 centered = (vUv - 0.5) * vec2(1.0, 0.85);
+      float vig = 1.0 - dot(centered, centered) * uVignette * 1.6;
+      col *= clamp(vig, uVignetteFloor, 1.0);
+
+      // Film grain (stronger in shadows, like old print stock)
+      float grain = (hash(vUv * 720.0 + fract(uTime * 7.0)) - 0.5) * uGrain * (1.2 - l);
       col += grain;
 
       gl_FragColor = vec4(col, texel.a);
@@ -71,7 +102,8 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+// Lower exposure for a darker, heavier image
+renderer.toneMappingExposure = 0.9;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -93,7 +125,7 @@ const bloomPass = new UnrealBloomPass(
 );
 composer.addPass(bloomPass);
 
-const gradePass = new ShaderPass(PainterlyGradeShader);
+const gradePass = new ShaderPass(GothicGradeShader);
 composer.addPass(gradePass);
 
 // ======================== DYNAMIC REAL-TIME LIGHTING & SHADOWS ========================
@@ -124,9 +156,12 @@ let activeTrails = [];
 
 const flight = new FlightController(SHIP_ROSTER[0].handling);
 const cameraRig = new CameraRig(camera);
-const sound = new SoundEngine();
+// Audio is switched off for now (drone + whoosh/chime SFX were distracting); flip to re-enable
+const AUDIO_ENABLED = false;
+const sound = new SoundEngine({ enabled: AUDIO_ENABLED });
 
 const _tmpWorldPos = new THREE.Vector3();
+const _tmpAftDir = new THREE.Vector3();
 const _hangarDrift = new THREE.Vector3(0, 0, 22);
 
 function mountShip(shipId) {
@@ -179,6 +214,9 @@ const hudSectorDotEl = document.getElementById('hud-sector-dot');
 const hudSpeedEl = document.getElementById('hud-speed');
 const hudThrottleFillEl = document.getElementById('hud-throttle-fill');
 const flightReticleEl = document.getElementById('flight-reticle');
+const captureHintEl = document.getElementById('capture-hint');
+// Screen-space radius (px) of the reticle travel at full mouse deflection
+const RETICLE_AIM_RADIUS_PX = 120;
 const hudToastEl = document.getElementById('hud-toast');
 const touchControlsEl = document.getElementById('touch-controls');
 
@@ -206,9 +244,16 @@ function hexToRgbString(hex) {
   return `${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}`;
 }
 
+// UI accents are the sector colour drained toward iron grey, so the interface stays sombre
+const UI_ACCENT_DESATURATE = 0.4;
+const UI_ACCENT_DARKEN = 0.82;
 function applyAccentColor(hex) {
-  document.documentElement.style.setProperty('--accent', hex);
-  document.documentElement.style.setProperty('--accent-rgb', hexToRgbString(hex));
+  const c = new THREE.Color(hex);
+  const grey = (c.r + c.g + c.b) / 3;
+  c.lerp(new THREE.Color(grey, grey, grey), UI_ACCENT_DESATURATE).multiplyScalar(UI_ACCENT_DARKEN);
+  const muted = '#' + c.getHexString();
+  document.documentElement.style.setProperty('--accent', muted);
+  document.documentElement.style.setProperty('--accent-rgb', hexToRgbString(muted));
 }
 
 function selectSector(index, announce = false) {
@@ -317,6 +362,8 @@ function enterFlight() {
   flight.resetPosition();
   cameraRig.setMode('flight');
   inputManager.setFlightActive(true);
+  // Launch click is a user gesture, so we can grab the mouse right away (desktop only)
+  if (!isMobile) inputManager.requestMouseCapture();
 
   hangarUI.classList.add('exiting');
   setTimeout(() => {
@@ -364,6 +411,8 @@ btnTouchToggle.addEventListener('click', () => {
   const on = touchControlsEl.classList.toggle('visible');
   btnTouchToggle.classList.toggle('active', on);
 });
+// No point showing a mute toggle while audio is disabled entirely
+btnMute.classList.toggle('hidden', !AUDIO_ENABLED);
 btnMute.addEventListener('click', () => {
   sound.init();
   sound.setMuted(!sound.muted);
@@ -393,8 +442,12 @@ window.addEventListener('resize', onResize);
 const clock = new THREE.Clock();
 let elapsed = 0;
 
+// Bottom-right performance HUD (toggle with the ` key)
+const perf = new PerfOverlay({ renderer, scene });
+
 function animate() {
   requestAnimationFrame(animate);
+  perf.beginFrame();
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
@@ -402,24 +455,25 @@ function animate() {
 
   if (appMode === 'hangar') {
     flight.updateHangarIdle(dt, elapsed);
-    environment.update(dt, flight.position, null);
+    environment.update(dt, flight.position);
     cameraRig.update(dt, elapsed, flight, false);
   } else {
-    const pushVec = environment.update(dt, flight.position, () => {
-      sound.playGateChime();
-      showToast('RING GATE CLEARED');
-    });
+    const pushVec = environment.update(dt, flight.position);
     flight.update(dt, input, pushVec);
-    cameraRig.update(dt, elapsed, flight, input.boost);
+    cameraRig.update(dt, elapsed, flight, flight.isBoosting);
 
     // Update HUD telemetry & subtle dynamic reticle
     const displayKnots = Math.round(flight.speed * 10);
     hudSpeedEl.textContent = String(displayKnots);
     hudThrottleFillEl.style.width = `${Math.round(flight.throttleNorm * 100)}%`;
 
-    const rx = flight.smoothSteerX * 26;
-    const ry = -flight.smoothSteerY * 22;
-    const rScale = input.boost ? 1.18 : 1.0;
+    // Reticle follows the captured mouse aim point (so you can see how hard you're turning);
+    // otherwise it drifts gently with the smoothed steering input
+    const aim = inputManager.getMouseAim();
+    const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
+    const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
+    const rScale = flight.isBoosting ? 1.18 : 1.0;
+    captureHintEl.classList.toggle('visible', !isMobile && !aim);
     flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
   }
 
@@ -431,8 +485,11 @@ function animate() {
 
   for (const item of activeTrails) {
     item.anchor.getWorldPosition(_tmpWorldPos);
+    // Anchor's local +Z is the nozzle thrust axis (same axis the plume cone points along)
+    item.anchor.getWorldDirection(_tmpAftDir);
     item.trail.update(
       _tmpWorldPos,
+      _tmpAftDir,
       camera.position,
       flight.throttleNorm,
       dt,
@@ -447,7 +504,9 @@ function animate() {
   sound.update(flight.throttleNorm, appMode === 'flight');
   gradePass.uniforms.uTime.value = elapsed;
 
+  perf.markUpdate();
   composer.render();
+  perf.endFrame();
 }
 
 animate();

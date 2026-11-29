@@ -1,5 +1,7 @@
 export class SoundEngine {
-  constructor() {
+  constructor({ enabled = true } = {}) {
+    // When disabled, init() never creates an AudioContext, so every play/update call no-ops
+    this.enabled = enabled;
     this.ctx = null;
     this.master = null;
     this.muted = false;
@@ -11,6 +13,7 @@ export class SoundEngine {
   }
 
   init() {
+    if (!this.enabled) return;
     if (this.started) {
       if (this.ctx && this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});

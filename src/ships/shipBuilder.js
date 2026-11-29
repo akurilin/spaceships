@@ -10,7 +10,8 @@ import {
   createSensorDish,
   createRadiatorBank,
   createDetailedCockpit,
-  createPressurizedTank
+  createPressurizedTank,
+  refineShipGeometry
 } from './greebleKit.js';
 
 export const SHIP_ROSTER = [
@@ -73,9 +74,16 @@ export const SHIP_ROSTER = [
   }
 ];
 
+const PAINT_CLEARCOAT = 0.35;
+const PAINT_CLEARCOAT_ROUGHNESS = 0.32;
+
 function makeShipMaterials(palette) {
-  const hullPBR = createHullPBRSet(palette.hullTexOpts);
-  const hullMat = new THREE.MeshStandardMaterial({
+  const hullPBR = createHullPBRSet({ refined: true, ...palette.hullTexOpts });
+  // Physical material with a light clear coat: painted hull panels get a sharp secondary
+  // specular sheen over the rough base paint, which sells "real aircraft paint" vs plastic
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    clearcoat: PAINT_CLEARCOAT,
+    clearcoatRoughness: PAINT_CLEARCOAT_ROUGHNESS,
     map: hullPBR.map,
     normalMap: hullPBR.normalMap,
     normalScale: new THREE.Vector2(1.25, 1.25),
@@ -85,7 +93,9 @@ function makeShipMaterials(palette) {
     metalness: palette.metalness ?? 0.85
   });
 
-  const accentMat = new THREE.MeshStandardMaterial({
+  const accentMat = new THREE.MeshPhysicalMaterial({
+    clearcoat: PAINT_CLEARCOAT,
+    clearcoatRoughness: PAINT_CLEARCOAT_ROUGHNESS,
     color: palette.accentHex,
     normalMap: hullPBR.normalMap,
     normalScale: new THREE.Vector2(0.75, 0.75),
@@ -185,6 +195,55 @@ function createSweptFin(rootLen, tipLen, height, sweepBack, thickness, mat) {
 }
 
 /**
+ * Long cylindrical engine pod running forward over the wing from a thruster, like the
+ * booster nacelles in HX_J6_iX0AE9BR2: smooth lathe body, intake lip, painted band.
+ * @param enginePos   position of the thruster group (nacelle attaches to its front)
+ * @param radius      thruster radius; pod is slightly slimmer
+ * @param engineLen   thruster length (its cowl starts at -0.65 × length)
+ * @param podLen      how far forward the pod extends
+ */
+function addEngineNacelle(parent, enginePos, radius, engineLen, podLen, mats, accentBand) {
+  const r = radius * 0.94;
+  // Profile along lathe Y (later rotated so +Y → -Z, i.e. forward)
+  const profile = [
+    [r * 0.62, 0.0],
+    [r * 0.82, podLen * 0.02],
+    [r * 0.9, podLen * 0.06], // rounded intake lip
+    [r * 0.97, podLen * 0.2],
+    [r * 1.0, podLen * 0.55],
+    [r * 0.98, podLen * 0.9],
+    [r * 0.96, podLen]
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+  // Smooth the profile so the pod has no visible bands
+  const smooth = new THREE.SplineCurve(profile).getPoints(32);
+  const geo = new THREE.LatheGeometry(smooth, 48);
+  geo.rotateX(-Math.PI / 2); // lathe +Y → -Z
+  const pod = new THREE.Mesh(geo, mats.hullMat);
+  // Rear of pod meets the thruster cowl front
+  const rearZ = enginePos.z - engineLen * 0.62;
+  // After the flip below the intake is at local z=0 and the rear at +podLen, so the origin
+  // goes podLen ahead of the rear: intake at rearZ - podLen, rear flush with the cowl
+  pod.rotation.y = Math.PI;
+  pod.position.set(enginePos.x, enginePos.y, rearZ - podLen);
+  parent.add(pod);
+
+  // Dark intake throat
+  const throat = new THREE.Mesh(new THREE.CircleGeometry(r * 0.62, 32), mats.darkMetal);
+  throat.position.set(enginePos.x, enginePos.y, rearZ - podLen + 0.02);
+  throat.rotation.y = Math.PI;
+  parent.add(throat);
+
+  // Painted livery band around the pod
+  const band = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 1.012, r * 1.012, podLen * 0.22, 48, 1, true),
+    accentBand ? mats.accentMat : mats.darkMetal
+  );
+  band.rotation.x = Math.PI / 2;
+  band.position.set(enginePos.x, enginePos.y, rearZ - podLen * 0.38);
+  parent.add(band);
+}
+
+/**
  * =========================================================================
  * SHIP 1: WING-60 ("Valkyrie Interceptor") — Hyperrealistic HX_J6_iX0AE9BR2
  * =========================================================================
@@ -264,9 +323,19 @@ function buildWing60() {
     intake.position.set(side * 1.12, -0.06, 0);
     root.add(intake);
 
-    // Armored red intake fairing lip
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.16, 1.75), mats.accentMat);
-    lip.position.set(side * 1.14, 0.34, -1.05);
+    // Painted intake fairing strake: a slim lofted blade that blends into the cheek,
+    // replacing the old orange box slab
+    const strakeGeo = createLoftedHull(
+      [
+        { z: 0.1, ring: makeChamferedRectRing(0.08, 0.03, 0.45, 0, 1) },
+        { z: -0.6, ring: makeChamferedRectRing(0.6, 0.09, 0.45, 0, 0.9) },
+        { z: -1.5, ring: makeChamferedRectRing(0.56, 0.08, 0.45, 0, 0.9) },
+        { z: -2.0, ring: makeChamferedRectRing(0.1, 0.03, 0.45, 0, 1) }
+      ],
+      { uvScale: 0.4 }
+    );
+    const lip = new THREE.Mesh(strakeGeo, mats.accentMat);
+    lip.position.set(side * 1.14, 0.36, 0);
     root.add(lip);
 
     // Recessed slotted intake louvers on fuselage sides
@@ -342,11 +411,8 @@ function buildWing60() {
     wingMesh.position.set(side * 1.1, 0.0, 0.15);
     wingGroup.add(wingMesh);
 
-    // Layered stepped tactical armor plates bolted over mid-wing
-    const armorOverlay = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.12, 1.55), isPort ? mats.accentMat : mats.darkMetal);
-    armorOverlay.position.set(side * 3.15, 0.13, 0.68);
-    armorOverlay.rotation.y = side * -0.24;
-    wingGroup.add(armorOverlay);
+    // (Bolt-on armor slabs removed: the reference wing is a clean painted surface, and
+    // the slabs read as Lego bricks. Livery stripes come from the wing texture instead.)
 
     // Perforated trailing aerodynamic brake flaps & hinge actuators (direct detail from HX_J6_iX0AE9BR2!)
     for (const fOff of [1.85, 2.55]) {
@@ -361,10 +427,10 @@ function buildWing60() {
       wingGroup.add(hinge);
     }
 
-    // Intricate wingtip rail-cannon assembly extending aft/forward like reference
-    const cannon = createRailCannon({ length: 3.1, radius: 0.075, mats });
-    cannon.position.set(side * 5.65, -0.12, 1.38);
-    cannon.rotation.y = Math.PI; // Barrel extends aft/tip sensor boom style like HX_J6_iX0AE9BR2
+    // Wing rail-cannons: breech sits on the wing, barrel reaches well past the leading edge
+    // (as in HX_J6_iX0AE9BR2 — the guns point forward, not aft)
+    const cannon = createRailCannon({ length: 3.4, radius: 0.075, mats });
+    cannon.position.set(side * 5.55, -0.1, 1.15);
     wingGroup.add(cannon);
 
     // Wingtip strobe beacon + micro-antenna
@@ -385,6 +451,7 @@ function buildWing60() {
     });
     inboardEng.position.set(side * 2.85, -0.1, 1.35);
     wingGroup.add(inboardEng);
+    addEngineNacelle(wingGroup, inboardEng.position, 0.36, 2.1, 2.6, mats, isPort);
 
     const outboardEng = createDetailedThruster({
       radius: 0.30,
@@ -398,6 +465,7 @@ function buildWing60() {
     });
     outboardEng.position.set(side * 3.92, -0.12, 1.62);
     wingGroup.add(outboardEng);
+    addEngineNacelle(wingGroup, outboardEng.position, 0.3, 1.85, 2.2, mats, !isPort);
 
     // Engine fairing pylon cowls connecting engines seamlessly to wing upper/lower surface
     const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.32, 1.4), mats.hullMat);
@@ -410,12 +478,12 @@ function buildWing60() {
 
   // 3. Canted Beveled Twin Dorsal & Ventral Tail Stabilizer Fins
   for (const side of [-1, 1]) {
-    const dFin = createSweptFin(1.75, 0.58, 1.95, 0.72, 0.09, mats.darkMetal);
+    const dFin = createSweptFin(1.75, 0.58, 1.95, 0.72, 0.05, mats.darkMetal);
     dFin.position.set(side * 0.78, 0.42, 1.15);
     dFin.rotation.z = side * -0.26;
     root.add(dFin);
 
-    const vFin = createSweptFin(1.15, 0.36, 0.85, 0.45, 0.08, mats.accentMat);
+    const vFin = createSweptFin(1.15, 0.36, 0.85, 0.45, 0.045, mats.accentMat);
     vFin.position.set(side * 0.86, -0.4, 1.18);
     vFin.rotation.z = Math.PI + side * 0.32;
     root.add(vFin);
@@ -897,6 +965,9 @@ export function buildSpaceship(shipId) {
     built = buildWing60();
   }
 
+  // Swap quick authoring primitives for smoother bevelled / high-segment versions
+  refineShipGeometry(built.group);
+
   // Enable crisp real-time self-shadowing on all opaque armor, wings, fins, cannons & roll-cage struts
   built.group.traverse((obj) => {
     if (!obj.isMesh) return;
@@ -924,9 +995,8 @@ export function buildSpaceship(shipId) {
     for (const plume of built.plumes) {
       const u = plume.userData.uniforms;
       u.uTime.value += dt;
+      // Plume length, flow rate & brightness all respond to uThrottle inside the shaders
       u.uThrottle.value = throttle;
-      const scaleLen = 0.65 + throttle * 0.95;
-      plume.scale.set(0.88 + throttle * 0.22, 0.88 + throttle * 0.22, scaleLen);
     }
     if (built.engineLight) {
       // Dynamic afterburner bounce light illuminating rear petals, tail fins & trailing edges

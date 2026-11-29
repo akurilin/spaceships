@@ -110,14 +110,11 @@ export class DynamicLightingRig {
     this.scene.add(this.nebulaBounceLight);
 
     // 4. Dynamic Local World Fly-By Lights (Ring Gate conduit & Station core glow!)
-    this.gateFlybyLight = new THREE.PointLight(0xff9a2e, 0, 120, 1.45);
-    this.scene.add(this.gateFlybyLight);
 
     this.stationFlybyLight = new THREE.PointLight(0xffc966, 0, 145, 1.4);
     this.scene.add(this.stationFlybyLight);
 
     this._tmpPos = new THREE.Vector3();
-    this._targetGateIntensity = 0;
     this._targetStationIntensity = 0;
 
     this.applySector(initialSector);
@@ -142,7 +139,6 @@ export class DynamicLightingRig {
     this.nebulaBounceLight.intensity = 0.38;
 
     // Local fly-by light colors match sector megastructure accent
-    this.gateFlybyLight.color.setHex(sector.megaAccent);
     this.stationFlybyLight.color.setHex(sector.lights.sunColor);
 
     // Rebuild dark-space directional IBL reflection probe matching this sector's real sky!
@@ -164,35 +160,7 @@ export class DynamicLightingRig {
     this.sunLight.position.copy(shipPos).addScaledVector(this.sunDir, 44);
     this.sunLight.target.updateMatrixWorld();
 
-    // 2. Dynamic Ring Gate fly-by bounce light (washes ship hull in warm glow when threading a ring!)
-    let nearestGate = null;
-    let nearestGateDist = Infinity;
-    if (environment && environment.gates) {
-      for (const gate of environment.gates) {
-        const d = gate.group.position.distanceTo(shipPos);
-        if (d < nearestGateDist) {
-          nearestGateDist = d;
-          nearestGate = gate;
-        }
-      }
-    }
-
-    if (nearestGate && nearestGateDist < 125) {
-      // Position local bounce light on the nearest point of the glowing inner ring rim!
-      this._tmpPos.subVectors(shipPos, nearestGate.group.position);
-      if (this._tmpPos.lengthSq() > 0.01) {
-        this._tmpPos.normalize().multiplyScalar(nearestGate.radius * 0.92).add(nearestGate.group.position);
-      } else {
-        this._tmpPos.copy(nearestGate.group.position);
-      }
-      this.gateFlybyLight.position.lerp(this._tmpPos, 1 - Math.exp(-8 * dt));
-      const proximity = 1.0 - THREE.MathUtils.smoothstep(nearestGateDist, 18, 120);
-      this._targetGateIntensity = proximity * (14.0 + nearestGate.pulse * 18.0);
-    } else {
-      this._targetGateIntensity = 0;
-    }
-    this.gateFlybyLight.intensity +=
-      (this._targetGateIntensity - this.gateFlybyLight.intensity) * (1 - Math.exp(-6 * dt));
+    // 2. (Ring gates are dead wrecks now — no glowing conduit, so no fly-by bounce light.)
 
     // 3. Dynamic Derelict Station bay/core fly-by light
     let nearestStationPos = null;

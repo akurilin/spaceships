@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+// Fraction of the ship's cosmetic turn-bank the chase camera follows
+const CAMERA_BANK_FOLLOW = 0.26;
+const CAMERA_ROLL_AXIS = new THREE.Vector3(0, 0, 1);
+
 export class CameraRig {
   constructor(camera) {
     this.camera = camera;
@@ -19,7 +23,7 @@ export class CameraRig {
     this._shipRight = new THREE.Vector3();
     this._shipUp = new THREE.Vector3();
     this._shipForward = new THREE.Vector3();
-    this._flightEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._bankQuat = new THREE.Quaternion();
     this._chaseQuat = new THREE.Quaternion();
   }
 
@@ -58,10 +62,12 @@ export class CameraRig {
       const targetFov = 50 + portraitFactor * 12;
       this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-4 * dt));
     } else {
-      // Third-person chase camera with partial roll follow so you see the ship bank dramatically!
-      const camBank = flight.bank * 0.26;
-      this._flightEuler.set(flight.pitch, flight.yaw, camBank, 'YXZ');
-      this._chaseQuat.setFromEuler(this._flightEuler);
+      // Third-person chase camera locked to the ship's true attitude, so Q/E rolls the
+      // whole view with the craft. It picks up only a hint of the cosmetic turn bank,
+      // letting you see the ship lean without the horizon swinging on every turn.
+      this._chaseQuat
+        .copy(flight.bodyQuaternion)
+        .multiply(this._bankQuat.setFromAxisAngle(CAMERA_ROLL_AXIS, flight.bank * CAMERA_BANK_FOLLOW));
 
       this._shipForward.set(0, 0, -1).applyQuaternion(this._chaseQuat);
       this._shipRight.set(1, 0, 0).applyQuaternion(this._chaseQuat);

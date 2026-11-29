@@ -7,12 +7,12 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#071a22" />
+    <meta name="theme-color" content="#050506" />
     <title>DRIFT // Frontier Space Flight</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=JetBrains+Mono:wght@400;600&display=swap"
       rel="stylesheet"
     />
   </head>
@@ -52,7 +52,7 @@
           </button>
           <div class="controls-hint">
             <span class="hint-mobile">Touch stick + Boost / Brake / Roll · Drag ship to inspect</span>
-            <span class="hint-desktop">WASD / Arrows or Drag to steer · Shift / Space Boost · Q / E Barrel Roll</span>
+            <span class="hint-desktop">Mouse to steer · W / S Throttle · A / D Strafe · Q / E Roll · Esc releases mouse</span>
           </div>
         </div>
       </section>
@@ -110,6 +110,9 @@
         <div class="reticle-ring"></div>
         <div class="reticle-dot"></div>
       </div>
+
+      <!-- Shown on desktop whenever the mouse isn't captured for steering -->
+      <div id="capture-hint" class="capture-hint" aria-live="polite">Click to take the helm</div>
 
       <!-- Toast banner for sector switch or ring gate pass -->
       <div id="hud-toast" class="hud-toast" aria-live="polite"></div>

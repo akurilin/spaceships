@@ -90,8 +90,21 @@ export function createHullPBRSet(options) {
     size = 1024,
     includeWindowLights = false,
     windowColor = '#ffcf6b',
-    normalStrength = 2.8
+    normalStrength = 2.8,
+    // refined: ship-scale look — fewer/subtler plate patches, finer seams, soft weathering.
+    // The default (busy patchwork) still suits kilometre-scale megastructures.
+    refined = false
   } = options;
+
+  // Detail budgets: [refined, megastructure]
+  const PLATE_COUNT = refined ? 22 : 65;
+  const PLATE_TONE = refined ? 0.4 : 1.0;
+  const BARE_METAL_PLATE_CHANCE = refined ? 0.08 : 0.28;
+  const VENT_COUNT = refined ? 7 : 28;
+  const HATCH_COUNT = refined ? 14 : 40;
+  const SEAM_WIDTH = refined ? 1.3 : 2.6;
+  const SEAM_ALPHA = refined ? 0.42 : 0.68;
+  const RIVET_SPACING = refined ? 34 : 22;
 
   const rng = mulberry32(seed);
 
@@ -130,13 +143,13 @@ export function createHullPBRSet(options) {
   // 1. Hierarchical interlocking aerospace armor plates (different heights & subtle tone shifts)
   const cells = 8;
   const cell = size / cells;
-  for (let i = 0; i < 65; i++) {
+  for (let i = 0; i < PLATE_COUNT; i++) {
     const gx = Math.floor(rng() * 16) * (size / 16);
     const gy = Math.floor(rng() * 16) * (size / 16);
     const gw = (1 + Math.floor(rng() * 4)) * (size / 16);
     const gh = (1 + Math.floor(rng() * 3)) * (size / 16);
 
-    const toneDelta = (rng() - 0.5) * 0.16;
+    const toneDelta = (rng() - 0.5) * 0.16 * PLATE_TONE;
     aCtx.fillStyle = toneDelta > 0 ? `rgba(255,255,255,${toneDelta})` : `rgba(8,14,20,${-toneDelta})`;
     aCtx.fillRect(gx, gy, gw, gh);
 
@@ -148,7 +161,7 @@ export function createHullPBRSet(options) {
     rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
     rCtx.fillRect(gx, gy, gw, gh);
 
-    if (rng() > 0.72) {
+    if (rng() < BARE_METAL_PLATE_CHANCE) {
       // Exposed unpainted titanium/steel plate
       mCtx.fillStyle = 'rgb(205,205,205)';
       mCtx.fillRect(gx, gy, gw, gh);
@@ -209,7 +222,7 @@ export function createHullPBRSet(options) {
   }
 
   // 3. Recessed cooling louvers, intake grates & mechanical vents
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < VENT_COUNT; i++) {
     const vx = Math.floor(rng() * 14 + 1) * (size / 16) + 6;
     const vy = Math.floor(rng() * 14 + 1) * (size / 16) + 6;
     const vw = 24 + rng() * 68;
@@ -241,8 +254,8 @@ export function createHullPBRSet(options) {
     const p = i * cell;
 
     // Deep dark AO groove in albedo & height
-    aCtx.strokeStyle = 'rgba(8, 13, 18, 0.68)';
-    aCtx.lineWidth = 2.6;
+    aCtx.strokeStyle = `rgba(8, 13, 18, ${SEAM_ALPHA})`;
+    aCtx.lineWidth = SEAM_WIDTH;
     aCtx.beginPath();
     aCtx.moveTo(p, 0);
     aCtx.lineTo(p, size);
@@ -251,7 +264,7 @@ export function createHullPBRSet(options) {
     aCtx.stroke();
 
     hCtx.strokeStyle = 'rgb(22,22,22)';
-    hCtx.lineWidth = 3.2;
+    hCtx.lineWidth = SEAM_WIDTH * 1.25;
     hCtx.beginPath();
     hCtx.moveTo(p, 0);
     hCtx.lineTo(p, size);
@@ -279,7 +292,7 @@ export function createHullPBRSet(options) {
     mCtx.stroke();
 
     // Rivet rows alongside primary seams
-    for (let r = 10; r < size; r += 22) {
+    for (let r = 10; r < size; r += RIVET_SPACING) {
       hCtx.fillStyle = 'rgb(220,220,220)';
       hCtx.fillRect(p + 6, r, 2.5, 2.5);
       hCtx.fillRect(r, p + 6, 2.5, 2.5);
@@ -290,7 +303,7 @@ export function createHullPBRSet(options) {
   }
 
   // 5. Sub-panel bolted hatches & inspection plates
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < HATCH_COUNT; i++) {
     const hx = Math.floor(rng() * 16) * (size / 16) + 8;
     const hy = Math.floor(rng() * 16) * (size / 16) + 8;
     const hw = 18 + rng() * 88;
@@ -350,6 +363,32 @@ export function createHullPBRSet(options) {
       rCtx.fillRect(x, y, rx, ry);
       hCtx.fillStyle = 'rgb(95,95,95)';
       hCtx.fillRect(x, y, rx, ry);
+    }
+  }
+
+  // 6b. Ship-scale weathering: broad soft paint fading + soot blooms + vertical runoff streaks,
+  // so large panels have tonal variation instead of reading as flat plastic
+  if (refined) {
+    for (let i = 0; i < 70; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const rad = 30 + rng() * 160;
+      const dark = rng() > 0.35;
+      const g = aCtx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, dark ? `rgba(20, 18, 16, ${0.05 + rng() * 0.1})` : `rgba(255, 250, 240, ${0.03 + rng() * 0.05})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      aCtx.fillStyle = g;
+      aCtx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    }
+    for (let i = 0; i < 90; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const len = 30 + rng() * 140;
+      const g = aCtx.createLinearGradient(x, y, x, y + len);
+      g.addColorStop(0, `rgba(18, 16, 14, ${0.08 + rng() * 0.14})`);
+      g.addColorStop(1, 'rgba(18, 16, 14, 0)');
+      aCtx.fillStyle = g;
+      aCtx.fillRect(x, y, 1 + rng() * 2.5, len);
     }
   }
 
