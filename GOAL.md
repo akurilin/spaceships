@@ -1,0 +1,5 @@
+So I want you to design a mobile-friendly, at least mobile-controllable, Three.js spaceship game based on the references that you see in the references folder here. The goal is to be able to load it in the browser pick one of the ships from this collection of references that you're seeing, maybe some of the simpler ones. And that needs to be the ship that is controlled by the current player.
+
+We're using a third-person camera,  and we're really not doing much in this game. The game is you have the one ship that's the player ship, and you're simply flying, navigating this spaceship fighter through extremely beautiful space environments that maybe have asteroids, they have these beautifully colored clouds, they have debris, they have planets in the distance, they have stars and moons.
+
+So the main goal is pleasant controls. It's that where the ship feels responsive and the ship looks beautiful and detailed, and the world looks extremely compelling and aesthetically beautiful, just like this concept art. 

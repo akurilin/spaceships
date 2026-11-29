@@ -1,0 +1,135 @@
+export class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.muted = false;
+    this.started = false;
+    this.engineOsc1 = null;
+    this.engineOsc2 = null;
+    this.engineFilter = null;
+    this.engineGain = null;
+  }
+
+  init() {
+    if (this.started) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    try {
+      this.ctx = new AudioCtx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.32;
+      this.master.connect(this.ctx.destination);
+
+      // 1. Warm Homeworld-inspired cosmic ambient drone (fifth + octave soft sine/triangle)
+      const padGain = this.ctx.createGain();
+      padGain.gain.value = 0.14;
+      const padFilter = this.ctx.createBiquadFilter();
+      padFilter.type = 'lowpass';
+      padFilter.frequency.value = 340;
+      padFilter.connect(padGain);
+      padGain.connect(this.master);
+
+      const freqs = [55.0, 82.41, 110.0, 164.81];
+      freqs.forEach((f, idx) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = f;
+        osc.detune.value = (idx - 1.5) * 4.5;
+        osc.connect(padFilter);
+        osc.start();
+      });
+
+      // 2. Smooth velocity-reactive engine thruster hum
+      this.engineGain = this.ctx.createGain();
+      this.engineGain.gain.value = 0.05;
+      this.engineFilter = this.ctx.createBiquadFilter();
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.frequency.value = 180;
+      this.engineFilter.Q.value = 1.6;
+      this.engineFilter.connect(this.engineGain);
+      this.engineGain.connect(this.master);
+
+      this.engineOsc1 = this.ctx.createOscillator();
+      this.engineOsc1.type = 'sawtooth';
+      this.engineOsc1.frequency.value = 64;
+      this.engineOsc1.connect(this.engineFilter);
+      this.engineOsc1.start();
+
+      this.engineOsc2 = this.ctx.createOscillator();
+      this.engineOsc2.type = 'triangle';
+      this.engineOsc2.frequency.value = 96;
+      this.engineOsc2.connect(this.engineFilter);
+      this.engineOsc2.start();
+
+      this.started = true;
+    } catch {
+      // Ignore audio errors on restricted environments
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.32, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  update(throttle, inFlight) {
+    if (!this.started || !this.ctx || !this.engineOsc1) return;
+    const now = this.ctx.currentTime;
+    const targetFreq = inFlight ? 56 + throttle * 64 : 44;
+    const targetFilter = inFlight ? 160 + throttle * 460 : 110;
+    const targetGain = inFlight ? 0.06 + throttle * 0.14 : 0.03;
+
+    this.engineOsc1.frequency.setTargetAtTime(targetFreq, now, 0.1);
+    this.engineOsc2.frequency.setTargetAtTime(targetFreq * 1.502, now, 0.1);
+    this.engineFilter.frequency.setTargetAtTime(targetFilter, now, 0.1);
+    this.engineGain.gain.setTargetAtTime(targetGain, now, 0.12);
+  }
+
+  playRollWhoosh() {
+    if (!this.started || this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.18);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.5);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.1);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.55);
+  }
+
+  playGateChime() {
+    if (!this.started || this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    [330, 495, 660].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      gain.gain.setValueAtTime(0.001, now + i * 0.055);
+      gain.gain.linearRampToValueAtTime(0.12, now + i * 0.055 + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 1.15);
+
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 1.2);
+    });
+  }
+}

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#071a22" />
+    <title>DRIFT // Frontier Space Flight</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <canvas id="viewport"></canvas>
+
+    <!-- HANGAR / SHIP SELECTION OVERLAY -->
+    <div id="hangar-ui" class="hangar-overlay">
+      <header class="hangar-header">
+        <div class="brand-lockup">
+          <span class="brand-tag">SECTOR FLIGHT</span>
+          <h1 class="brand-title">DRIFT</h1>
+        </div>
+        <div class="sector-switcher" id="hangar-sectors" aria-label="Choose space sector"></div>
+      </header>
+
+      <section class="hangar-dock">
+        <div class="ship-meta-bar">
+          <div>
+            <div class="ship-callsign-row">
+              <span id="selected-callsign" class="ship-callsign">WING-60</span>
+              <span id="selected-name" class="ship-name">Valkyrie Interceptor</span>
+            </div>
+            <p id="selected-lore" class="ship-lore"></p>
+          </div>
+          <div class="ship-stats" id="selected-stats"></div>
+        </div>
+
+        <div class="ship-cards" id="ship-cards" role="radiogroup" aria-label="Select spacecraft"></div>
+
+        <div class="launch-row">
+          <button id="launch-btn" class="launch-btn" type="button">
+            <span>LAUNCH FLIGHT</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+              <path d="M5 12h14M13 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <div class="controls-hint">
+            <span class="hint-mobile">Touch stick + Boost / Brake / Roll · Drag ship to inspect</span>
+            <span class="hint-desktop">WASD / Arrows or Drag to steer · Shift / Space Boost · Q / E Barrel Roll</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- IN-FLIGHT HUD -->
+    <div id="flight-hud" class="flight-hud hidden">
+      <div class="hud-top">
+        <div class="telemetry-pill">
+          <div class="telemetry-row">
+            <span id="hud-callsign" class="hud-callsign">WING-60</span>
+            <span class="hud-divider">/</span>
+            <span id="hud-sector" class="hud-sector">OCHRE DRIFT</span>
+          </div>
+          <div class="speed-row">
+            <span id="hud-speed" class="hud-speed">420</span>
+            <span class="hud-unit">KTS</span>
+            <div class="throttle-track">
+              <div id="hud-throttle-fill" class="throttle-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-sector" class="hud-btn" type="button" title="Switch Space Sector">
+            <span class="sector-dot" id="hud-sector-dot"></span>
+            <span class="hud-btn-label">Sector</span>
+          </button>
+          <button id="btn-invert" class="hud-btn" type="button" title="Toggle Invert Pitch">
+            <span class="hud-btn-label" id="invert-label">Pitch: Normal</span>
+          </button>
+          <button id="btn-touch-toggle" class="hud-btn desktop-only" type="button" title="Toggle On-Screen Touch Controls">
+            <span class="hud-btn-label">Pad</span>
+          </button>
+          <button id="btn-mute" class="hud-btn icon-btn" type="button" title="Toggle Audio" aria-label="Toggle Audio">
+            <svg id="icon-sound-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+            <svg id="icon-sound-off" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+              <line x1="23" y1="9" x2="17" y2="15" />
+              <line x1="17" y1="9" x2="23" y2="15" />
+            </svg>
+          </button>
+          <button id="btn-hangar" class="hud-btn accent-outline" type="button" title="Change Ship">
+            <span class="hud-btn-label">Hangar</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Subtle floating reticle -->
+      <div id="flight-reticle" class="flight-reticle" aria-hidden="true">
+        <div class="reticle-ring"></div>
+        <div class="reticle-dot"></div>
+      </div>
+
+      <!-- Toast banner for sector switch or ring gate pass -->
+      <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
+
+      <!-- Mobile / Touch Flight Controls -->
+      <div id="touch-controls" class="touch-controls">
+        <div id="joystick-zone" class="joystick-zone" aria-label="Flight Steering Stick">
+          <div id="joystick-base" class="joystick-base">
+            <div class="joystick-crosshair"></div>
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+          <span class="stick-label">STEER</span>
+        </div>
+
+        <div class="action-cluster">
+          <button id="touch-roll" class="touch-btn secondary" type="button">
+            <span>ROLL</span>
+          </button>
+          <div class="throttle-cluster">
+            <button id="touch-brake" class="touch-btn brake" type="button">
+              <span>SLOW</span>
+            </button>
+            <button id="touch-boost" class="touch-btn boost" type="button">
+              <span>BOOST</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
