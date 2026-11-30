@@ -129,9 +129,9 @@ export function createLoftedHull(
       const d = (s + 1) * stride + i + 1;
 
       if (flipWinding) {
-        indices.push(a, c, b, b, c, d);
-      } else {
         indices.push(a, b, c, b, d, c);
+      } else {
+        indices.push(a, c, b, b, c, d);
       }
     }
   }
@@ -168,8 +168,8 @@ export function createLoftedHull(
     }
   };
 
-  if (capStart) addCap(stations[0], !flipWinding);
-  if (capEnd) addCap(stations[numStations - 1], flipWinding);
+  if (capStart) addCap(stations[0], flipWinding);
+  if (capEnd) addCap(stations[numStations - 1], !flipWinding);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
