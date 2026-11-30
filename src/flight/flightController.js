@@ -85,10 +85,31 @@ export class FlightController {
 
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._tmpQuat = new THREE.Quaternion();
+    this._invQuat = new THREE.Quaternion();
     this._forward = new THREE.Vector3();
     this._right = new THREE.Vector3();
     this._desiredVel = new THREE.Vector3();
     this._deflectVel = new THREE.Vector3();
+    this._stepVel = new THREE.Vector3();
+    this._localNormal = new THREE.Vector3();
+
+    this._contact = {
+      hit: false,
+      penetration: 0,
+      kind: null,
+      point: new THREE.Vector3(),
+      normal: new THREE.Vector3(),
+      objectCenter: new THREE.Vector3()
+    };
+    this._frameImpact = {
+      hit: false,
+      kind: null,
+      impactSpeed: 0,
+      intensity: 0,
+      point: new THREE.Vector3(),
+      normal: new THREE.Vector3(),
+      objectCenter: new THREE.Vector3()
+    };
   }
 
   setConfig(handlingConfig) {
@@ -139,7 +160,7 @@ export class FlightController {
     this._syncQuaternion();
   }
 
-  update(dt, input, pushVec = null) {
+  update(dt, input, resolveCollision = null) {
     const cfg = this.config;
 
     // 1. Gentle filter on steering input
@@ -225,14 +246,91 @@ export class FlightController {
       this.velocity.set(0, 0, 0);
     }
 
-    // Gentle asteroid deflection bounce without ever feeling harsh
-    if (pushVec && pushVec.lengthSq() > 0.0001) {
-      this._deflectVel.addScaledVector(pushVec, dt * 16);
-    }
-    this._deflectVel.multiplyScalar(Math.exp(-4.5 * dt));
+    // 7. Substepped position integration + hard depenetration & elastic shield deflection
+    this._deflectVel.multiplyScalar(Math.exp(-3.8 * dt));
+    this._frameImpact.hit = false;
+    this._frameImpact.impactSpeed = 0;
+    this._frameImpact.intensity = 0;
 
-    this.position.addScaledVector(this.velocity, dt);
-    this.position.addScaledVector(this._deflectVel, dt);
+    this._stepVel.copy(this.velocity).add(this._deflectVel);
+    const moveDist = this._stepVel.length() * dt;
+    const substeps = resolveCollision ? Math.min(4, Math.max(1, Math.ceil(moveDist / 2.2))) : 1;
+    const subDt = dt / substeps;
+
+    for (let step = 0; step < substeps; step++) {
+      this.position.addScaledVector(this.velocity, subDt);
+      this.position.addScaledVector(this._deflectVel, subDt);
+
+      if (!resolveCollision) continue;
+
+      // Iterative depenetration resolves multi-surface corners without ever sinking into rock
+      for (let iter = 0; iter < 3; iter++) {
+        const c = resolveCollision(this.position, this.quaternion, this._contact);
+        if (!c || !c.hit) break;
+
+        // Immediately push the ship cleanly out to the surface (+ small skin clearance)
+        this.position.addScaledVector(c.normal, c.penetration + 0.03);
+
+        // Compute inward impact speed along the collision normal
+        this._stepVel.copy(this.velocity).add(this._deflectVel);
+        const totalDotN = this._stepVel.dot(c.normal);
+        const impactSpeed = totalDotN < 0 ? -totalDotN : 0;
+
+        if (totalDotN < 0) {
+          const restitution = 0.54;
+          const minBounce = 11.0;
+
+          // Deflect forward velocity so the ship glides/rebounds cleanly instead of grinding in
+          const velDotN = this.velocity.dot(c.normal);
+          if (velDotN < 0) {
+            this.velocity.addScaledVector(c.normal, -velDotN * (1.0 + restitution * 0.45));
+          }
+
+          // Elastic shield rebound impulse
+          const desiredOut = Math.max(impactSpeed * restitution, minBounce);
+          const currentDeflectN = this._deflectVel.dot(c.normal);
+          if (currentDeflectN < desiredOut) {
+            this._deflectVel.addScaledVector(c.normal, desiredOut - currentDeflectN);
+          }
+
+          // Scrub forward throttle speed on head-on impacts before thrusters ramp back up
+          const headOn = Math.max(0, -this._forward.dot(c.normal));
+          if (headOn > 0.25 && impactSpeed > 8) {
+            const scrub = 1.0 - headOn * 0.5 * Math.min(1, impactSpeed / 48);
+            this.speed *= Math.max(0.28, scrub);
+          }
+
+          // Tactile directional jolt: glancing impacts nudge yaw/pitch/bank slightly away from rock
+          if (impactSpeed > 4) {
+            this._invQuat.copy(this.bodyQuaternion).invert();
+            this._localNormal.copy(c.normal).applyQuaternion(this._invQuat);
+            const jolt = Math.min(1.0, impactSpeed / 55);
+            this.yawVel += this._localNormal.x * jolt * 0.42;
+            this.pitchVel += this._localNormal.y * jolt * 0.32;
+            this.bank = THREE.MathUtils.clamp(this.bank - this._localNormal.x * jolt * 0.28, -1.35, 1.35);
+          }
+        } else {
+          // Grazing/embedded contact while moving nearly tangent: keep a gentle outward cushion
+          const currentDeflectN = this._deflectVel.dot(c.normal);
+          if (currentDeflectN < 6.0) {
+            this._deflectVel.addScaledVector(c.normal, 6.0 - currentDeflectN);
+          }
+        }
+
+        const intensity = THREE.MathUtils.clamp(0.42 + impactSpeed / 56, 0.42, 1.35);
+        if (!this._frameImpact.hit || intensity > this._frameImpact.intensity) {
+          this._frameImpact.hit = true;
+          this._frameImpact.kind = c.kind;
+          this._frameImpact.impactSpeed = impactSpeed;
+          this._frameImpact.intensity = intensity;
+          this._frameImpact.point.copy(c.point);
+          this._frameImpact.normal.copy(c.normal);
+          this._frameImpact.objectCenter.copy(c.objectCenter);
+        }
+      }
+    }
+
+    return this._frameImpact.hit ? this._frameImpact : null;
   }
 
   _applyLocalRotation(axis, angle) {

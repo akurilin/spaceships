@@ -32,6 +32,21 @@ export class CameraRig {
     this._shipForward = new THREE.Vector3();
     this._bankQuat = new THREE.Quaternion();
     this._chaseQuat = new THREE.Quaternion();
+
+    // Shield collision impact shake state
+    this.impactShake = 0;
+    this._impactKick = new THREE.Vector3();
+  }
+
+  triggerImpact(intensity = 1.0, worldNormal = null) {
+    const clamped = THREE.MathUtils.clamp(intensity, 0.25, 1.4);
+    this.impactShake = Math.max(this.impactShake, clamped);
+    if (worldNormal) {
+      this._impactKick.addScaledVector(worldNormal, clamped * 0.85);
+      if (this._impactKick.length() > 1.8) {
+        this._impactKick.setLength(1.8);
+      }
+    }
   }
 
   setMode(mode) {
@@ -109,6 +124,16 @@ export class CameraRig {
         const shake = 0.08;
         this._desiredPos.x += Math.sin(time * 47.0) * shake;
         this._desiredPos.y += Math.cos(time * 53.0) * shake;
+      }
+
+      // Shield collision jolt & high-frequency impact tremor
+      if (this.impactShake > 0.005 || this._impactKick.lengthSq() > 0.0001) {
+        const amp = this.impactShake * 0.55;
+        this._desiredPos.addScaledVector(this._shipRight, Math.sin(time * 68.0) * amp);
+        this._desiredPos.addScaledVector(this._shipUp, Math.cos(time * 83.0) * amp);
+        this._desiredPos.add(this._impactKick);
+        this.impactShake *= Math.exp(-8.5 * dt);
+        this._impactKick.multiplyScalar(Math.exp(-10.0 * dt));
       }
 
       // Look far ahead along flight path so the sweeping vista dominates the frame

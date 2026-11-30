@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createHullPBRSet, createWingDecalPBR } from '../textures/proceduralTextures.js';
+import { ShipShieldEffect } from './shieldEffect.js';
 import {
   makeChamferedRectRing,
   createLoftedHull,
@@ -952,6 +953,138 @@ function buildCrescent77() {
 }
 
 /**
+ * Compound multi-sphere hull collider profiles for each ship (local space).
+ * Kept disabled while the ship's outer spherical shield collider is active; ready to take
+ * over immediately if shields are disabled or depleted in future gameplay.
+ */
+const HULL_COLLIDER_PROFILES = {
+  wing60: [
+    { offset: [0, 0.1, -0.5], r: 2.1 },
+    { offset: [0, -0.05, -3.6], r: 1.5 },
+    { offset: [0, -0.1, -5.6], r: 0.9 },
+    { offset: [0, 0.25, 1.8], r: 1.85 },
+    { offset: [-3.5, -0.05, 0.9], r: 1.45 },
+    { offset: [3.5, -0.05, 0.9], r: 1.45 },
+    { offset: [-5.9, -0.1, 1.5], r: 1.15 },
+    { offset: [5.9, -0.1, 1.5], r: 1.15 }
+  ],
+  wasp04: [
+    { offset: [0, 0.2, 0.2], r: 1.95 },
+    { offset: [0, 0.0, -3.0], r: 1.45 },
+    { offset: [0, -0.15, -5.4], r: 1.0 },
+    { offset: [0, -0.18, -8.2], r: 0.85 },
+    { offset: [-2.6, -0.35, 1.7], r: 1.1 },
+    { offset: [2.6, -0.35, 1.7], r: 1.1 }
+  ],
+  crescent77: [
+    { offset: [0, 0.0, -0.8], r: 1.65 },
+    { offset: [0, 0.05, -3.4], r: 1.15 },
+    { offset: [-3.2, 0.0, -0.3], r: 1.35 },
+    { offset: [3.2, 0.0, -0.3], r: 1.35 },
+    { offset: [-5.8, 0.0, 1.8], r: 1.1 },
+    { offset: [5.8, 0.0, 1.8], r: 1.1 },
+    { offset: [-1.18, -0.05, 1.6], r: 1.15 },
+    { offset: [1.18, -0.05, 1.6], r: 1.15 }
+  ]
+};
+
+/**
+ * Computes a tight enclosing bounding sphere for the ship's solid hull geometry
+ * (ignoring exhaust plumes and additive glow sprites), plus a clean shield clearance margin.
+ */
+function computeShipShieldSphere(group, plumes, margin = 0.55) {
+  const plumeSet = new Set(plumes || []);
+  const isInsidePlume = (obj) => {
+    let cur = obj;
+    while (cur && cur !== group) {
+      if (plumeSet.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  group.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const toRoot = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  const box = new THREE.Box3();
+  const solidMeshes = [];
+
+  group.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry || isInsidePlume(obj)) return;
+    const mat = obj.material;
+    if (mat && (mat.isShaderMaterial || mat.blending === THREE.AdditiveBlending)) return;
+    const pos = obj.geometry.attributes.position;
+    if (!pos) return;
+    toRoot.multiplyMatrices(invRoot, obj.matrixWorld);
+    solidMeshes.push({ pos, mat: toRoot.clone() });
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
+      box.expandByPoint(v);
+    }
+  });
+
+  const center = new THREE.Vector3();
+  if (box.isEmpty()) {
+    return { center, radius: 6.5 };
+  }
+  box.getCenter(center);
+
+  let maxDistSq = 0;
+  for (const entry of solidMeshes) {
+    const { pos, mat } = entry;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+      const dSq = v.distanceToSquared(center);
+      if (dSq > maxDistSq) maxDistSq = dSq;
+    }
+  }
+
+  return {
+    center,
+    radius: Math.sqrt(maxDistSq) + margin
+  };
+}
+
+function buildShipColliders(shipId, group, plumes) {
+  const shieldBounds = computeShipShieldSphere(group, plumes, 0.55);
+
+  const profile = HULL_COLLIDER_PROFILES[shipId] || HULL_COLLIDER_PROFILES.wing60;
+  const hullSpheres = profile.map((s) => ({
+    offset: new THREE.Vector3(...s.offset),
+    r: s.r
+  }));
+
+  // Compute broadphase bounding sphere for hull compound collider
+  const hullBroadOffset = shieldBounds.center.clone();
+  let hullBroadR = 0;
+  for (const s of hullSpheres) {
+    const reach = s.offset.distanceTo(hullBroadOffset) + s.r;
+    if (reach > hullBroadR) hullBroadR = reach;
+  }
+
+  return {
+    shield: {
+      type: 'shield',
+      enabled: true,
+      invincible: true,
+      center: shieldBounds.center,
+      radius: shieldBounds.radius,
+      broadphaseOffset: shieldBounds.center,
+      broadphaseRadius: shieldBounds.radius,
+      spheres: [{ offset: shieldBounds.center, r: shieldBounds.radius }]
+    },
+    hull: {
+      type: 'hull',
+      enabled: false,
+      broadphaseOffset: hullBroadOffset,
+      broadphaseRadius: hullBroadR,
+      spheres: hullSpheres
+    }
+  };
+}
+
+/**
  * Factory creating a hyperrealistic playable spaceship by ID.
  */
 export function buildSpaceship(shipId) {
@@ -985,6 +1118,33 @@ export function buildSpaceship(shipId) {
     }
   });
 
+  // Dual-layer collision architecture:
+  //   1. colliders.shield — invincible spherical shield collider (active by default)
+  //   2. colliders.hull   — tight compound hull collider (disabled until shield drops)
+  built.colliders = buildShipColliders(built.config.id, built.group, built.plumes);
+  built.shield = new ShipShieldEffect({
+    center: built.colliders.shield.center,
+    radius: built.colliders.shield.radius
+  });
+  built.group.add(built.shield.group);
+
+  built.getActiveCollider = () => {
+    if (built.colliders.shield.enabled) return built.colliders.shield;
+    if (built.colliders.hull.enabled) return built.colliders.hull;
+    return null;
+  };
+
+  built.setShieldActive = (active) => {
+    built.colliders.shield.enabled = Boolean(active);
+    built.colliders.hull.enabled = !active;
+    if (!active) built.shield.reset();
+  };
+
+  built.triggerShieldImpact = (worldPoint, shipPos, shipQuat, intensity = 1.0) => {
+    if (!built.colliders.shield.enabled) return;
+    built.shield.triggerWorldImpact(worldPoint, shipPos, shipQuat, intensity);
+  };
+
   if (built.engineLight) {
     built.engineLight.decay = 1.65;
     built.engineLight.distance = 18;
@@ -1010,6 +1170,7 @@ export function buildSpaceship(shipId) {
         r.rotation.y += dir * dt * (1.4 + throttle * 3.0);
       });
     }
+    built.shield.update(dt);
   };
 
   return built;

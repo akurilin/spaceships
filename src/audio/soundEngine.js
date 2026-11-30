@@ -10,6 +10,7 @@ export class SoundEngine {
     this.engineOsc2 = null;
     this.engineFilter = null;
     this.engineGain = null;
+    this._lastShieldImpactTime = -1;
   }
 
   init() {
@@ -133,6 +134,53 @@ export class SoundEngine {
       gain.connect(this.master);
       osc.start(now + i * 0.055);
       osc.stop(now + i * 0.055 + 1.2);
+    });
+  }
+
+  playShieldImpact(intensity = 1.0) {
+    if (!this.started || this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Cooldown prevents audio spam while glancing/sliding across an obstacle
+    if (now - this._lastShieldImpactTime < 0.14) return;
+    this._lastShieldImpactTime = now;
+
+    const lvl = Math.max(0.3, Math.min(1.3, intensity));
+
+    // 1. Sub-bass shield deflection thump
+    const thump = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(155 * (0.9 + lvl * 0.18), now);
+    thump.frequency.exponentialRampToValueAtTime(46, now + 0.24);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.24 * lvl, now + 0.014);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.master);
+    thump.start(now);
+    thump.stop(now + 0.36);
+
+    // 2. Shimmering electric-blue force-field harmonic ring
+    const shimmerFilter = this.ctx.createBiquadFilter();
+    shimmerFilter.type = 'bandpass';
+    shimmerFilter.frequency.setValueAtTime(760 + lvl * 420, now);
+    shimmerFilter.frequency.exponentialRampToValueAtTime(320, now + 0.42);
+    shimmerFilter.Q.value = 3.2;
+    shimmerFilter.connect(this.master);
+
+    [415, 622].forEach((baseFreq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(baseFreq * (0.96 + lvl * 0.12), now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, now + 0.44);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime((i === 0 ? 0.11 : 0.08) * lvl, now + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+      osc.connect(gain);
+      gain.connect(shimmerFilter);
+      osc.start(now);
+      osc.stop(now + 0.48);
     });
   }
 }

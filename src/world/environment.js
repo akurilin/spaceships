@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { disposeGroupResources } from '../rendering/disposeGroupResources.js';
 import {
+  buildMeshColliderData,
+  collideSpheresWithMeshInstance,
+  collideSpheresWithRingGate,
+  collideSpheresWithDerelictStation
+} from './collision.js';
+import {
   createPlanetTexture,
   createNebulaCloudTexture,
   createHullPBRSet,
@@ -196,6 +202,48 @@ function createAsteroidLODGeometries(seed = 11) {
   const p2 = rng() * 20;
   const p3 = rng() * 20;
 
+  const evalSurfaceRadius = (dx, dy, dz) => {
+    const n1 = Math.sin(dx * 2.6 + p1) * Math.cos(dy * 2.4 - p2) * Math.sin(dz * 2.8 + p3);
+    const n2 = 1.0 - Math.abs(Math.sin(dx * 5.2 - dz * 4.7 + p2) * Math.cos(dy * 5.5 + p1));
+    const n3 = Math.sin(dx * 11.3 + dy * 9.7) * Math.cos(dz * 10.4 - p3);
+
+    let radius = 1.0 + n1 * 0.22 + (n2 - 0.5) * 0.14 + n3 * 0.035;
+
+    for (let c = 0; c < craters.length; c++) {
+      const cr = craters[c];
+      const cx = dx - cr.center.x;
+      const cy = dy - cr.center.y;
+      const cz = dz - cr.center.z;
+      const dist = Math.hypot(cx, cy, cz);
+      if (dist < cr.radius * 1.28) {
+        const u = dist / cr.radius;
+        if (u < 1.0) {
+          radius -= (1.0 - u * u) * cr.depth;
+        } else {
+          const rimU = (u - 1.0) / 0.28;
+          radius += Math.sin(rimU * Math.PI) * cr.depth * 0.24;
+        }
+      }
+    }
+    return radius;
+  };
+
+  // Exact analytical inside-surface test for the star-shaped asteroid in local unscaled space.
+  // Because vertex v(dir) = (dir.x * r(dir) * axX, dir.y * r(dir) * axY, dir.z * r(dir) * axZ),
+  // dividing any local point by (axX, axY, axZ) recovers dir * uLen, so it is inside iff uLen < r(dir).
+  const invAxX = 1 / axX;
+  const invAxY = 1 / axY;
+  const invAxZ = 1 / axZ;
+  const isInsideLocal = (lx, ly, lz) => {
+    const ux = lx * invAxX;
+    const uy = ly * invAxY;
+    const uz = lz * invAxZ;
+    const uLen = Math.hypot(ux, uy, uz);
+    if (uLen < 1e-5) return true;
+    const invLen = 1 / uLen;
+    return uLen < evalSurfaceRadius(ux * invLen, uy * invLen, uz * invLen);
+  };
+
   const buildAtDetail = (detail) => {
     const geo = new THREE.IcosahedronGeometry(1.0, detail);
     const pos = geo.attributes.position;
@@ -205,26 +253,7 @@ function createAsteroidLODGeometries(seed = 11) {
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
       dir.copy(v).normalize();
-
-      const n1 = Math.sin(dir.x * 2.6 + p1) * Math.cos(dir.y * 2.4 - p2) * Math.sin(dir.z * 2.8 + p3);
-      const n2 = 1.0 - Math.abs(Math.sin(dir.x * 5.2 - dir.z * 4.7 + p2) * Math.cos(dir.y * 5.5 + p1));
-      const n3 = Math.sin(dir.x * 11.3 + dir.y * 9.7) * Math.cos(dir.z * 10.4 - p3);
-
-      let radius = 1.0 + n1 * 0.22 + (n2 - 0.5) * 0.14 + n3 * 0.035;
-
-      for (const cr of craters) {
-        const dist = dir.distanceTo(cr.center);
-        if (dist < cr.radius * 1.28) {
-          const u = dist / cr.radius;
-          if (u < 1.0) {
-            radius -= (1.0 - u * u) * cr.depth;
-          } else {
-            const rimU = (u - 1.0) / 0.28;
-            radius += Math.sin(rimU * Math.PI) * cr.depth * 0.24;
-          }
-        }
-      }
-
+      const radius = evalSurfaceRadius(dir.x, dir.y, dir.z);
       v.set(dir.x * radius * axX, dir.y * radius * axY, dir.z * radius * axZ);
       pos.setXYZ(i, v.x, v.y, v.z);
     }
@@ -233,11 +262,14 @@ function createAsteroidLODGeometries(seed = 11) {
     return geo;
   };
 
-  return [
-    buildAtDetail(4), // LOD0: Hero close-up (2,562 verts)
-    buildAtDetail(3), // LOD1: Mid-range (642 verts)
-    buildAtDetail(2) // LOD2: Far horizon silhouette (162 verts)
-  ];
+  const lod0 = buildAtDetail(4); // LOD0: Hero close-up (500 tris — also used directly for exact BVH collision!)
+  const lod1 = buildAtDetail(3); // LOD1: Mid-range (320 tris)
+  const lod2 = buildAtDetail(2); // LOD2: Far horizon silhouette (180 tris)
+
+  return {
+    geometries: [lod0, lod1, lod2],
+    colliderData: buildMeshColliderData(lod0, { isInsideLocal })
+  };
 }
 
 /**
@@ -377,6 +409,8 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
   }
 
   // 3. Monumental Stepped Armor Clamp Superstructures, Silos, Windows & Antenna Spires!
+  const clampColliders = [];
+  const spireColliders = [];
   const clampCount = 12;
   for (let i = 0; i < clampCount; i++) {
     if (rand() < GATE_MISSING_CLAMP_CHANCE) continue;
@@ -388,6 +422,13 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
       (rand() - 0.5) * GATE_CLAMP_WARP,
       a + (rand() - 0.5) * GATE_CLAMP_WARP
     );
+
+    const modQuat = new THREE.Quaternion().setFromEuler(mod.rotation);
+    clampColliders.push({
+      center: mod.position.clone(),
+      quat: modQuat,
+      halfExtents: new THREE.Vector3(5.2, 3.6, 6.8)
+    });
 
     // Stepped tiered armor housing (wide base + narrower upper superstructure = real sci-fi scale!)
     const baseBlock = new THREE.Mesh(new THREE.BoxGeometry(8.6, 6.4, 11.2), hullMat);
@@ -423,23 +464,30 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
     const spireCount = i % 2 === 0 ? 2 : 1;
     for (let sp = 0; sp < spireCount; sp++) {
       const spireLen = 15 + ((i * 7 + sp * 11) % 24);
+      const spY = (sp - 0.35) * 2.4;
+      const spZ = (sp - 0.5) * 4.2;
       const spire = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.72, spireLen, 8),
         sp === 0 ? darkMat : hullMat
       );
       spire.rotation.z = -Math.PI / 2;
-      spire.position.set(4.5 + spireLen * 0.48, (sp - 0.35) * 2.4, (sp - 0.5) * 4.2);
+      spire.position.set(4.5 + spireLen * 0.48, spY, spZ);
       mod.add(spire);
+
+      // Record spire capsule in gate-local space
+      const spA = new THREE.Vector3(4.5, spY, spZ).applyQuaternion(modQuat).add(mod.position);
+      const spB = new THREE.Vector3(4.5 + spireLen, spY, spZ).applyQuaternion(modQuat).add(mod.position);
+      spireColliders.push({ a: spA, b: spB, r: 0.75 });
 
       // Crossbar mast & aviation beacon tip
       const cross = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), gunmetalMat);
-      cross.position.set(4.5 + spireLen * 0.78, (sp - 0.35) * 2.4, (sp - 0.5) * 4.2);
+      cross.position.set(4.5 + spireLen * 0.78, spY, spZ);
       mod.add(cross);
 
       if (sp === 0) {
         // Burnt-out aviation beacon housing
         const tipBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), darkMat);
-        tipBeacon.position.set(4.5 + spireLen * 0.96, (sp - 0.35) * 2.4, (sp - 0.5) * 4.2);
+        tipBeacon.position.set(4.5 + spireLen * 0.96, spY, spZ);
         mod.add(tipBeacon);
       }
     }
@@ -460,7 +508,16 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
     }
   }
 
-  return { group: gate, radius };
+  const collider = {
+    radius,
+    arc,
+    tubeRadius: 5.4,
+    broadphaseR: radius + 45,
+    clamps: clampColliders,
+    spires: spireColliders
+  };
+
+  return { group: gate, radius, collider };
 }
 
 /**
@@ -599,6 +656,34 @@ function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accentHex) {
     wreck.add(bayGroup);
   }
 
+  wreck.userData.collider = {
+    broadphaseR: 138,
+    profile: [
+      { y: -95, r: 12 },
+      { y: -86, r: 16.5 },
+      { y: -54, r: 24.5 }, // includes strapped fuel tank cluster
+      { y: -48, r: 21.5 },
+      { y: -18, r: 21.5 },
+      { y: -12, r: 16.0 },
+      { y: 16, r: 16.0 },
+      { y: 22, r: 20.5 },
+      { y: 56, r: 20.5 },
+      { y: 66, r: 15.0 },
+      { y: 76, r: 17.5 },
+      { y: 86, r: 23.0 },
+      { y: 102, r: 32.5 },
+      { y: 120, r: 43.0 },
+      { y: 128, r: 45.5 }
+    ],
+    collars: [
+      { y: -42, majorR: 27.5, tubeR: 3.8 },
+      { y: 10, majorR: 27.5, tubeR: 3.8 },
+      { y: 52, majorR: 27.5, tubeR: 3.8 }
+    ],
+    dishCenter: new THREE.Vector3(-28, -28, 12),
+    dishRadius: 19
+  };
+
   return wreck;
 }
 
@@ -610,6 +695,7 @@ export class SpaceEnvironment {
 
     this.sector = initialSector;
     this.gates = [];
+    this.derelicts = [];
     this.asteroidGroups = []; // 3 high-poly organic asteroid variants!
     this.debrisGroups = []; // 2 detailed wreckage variants!
     this.cloudSprites = [];
@@ -617,6 +703,9 @@ export class SpaceEnvironment {
     this.megaGroup = new THREE.Group();
     this.root.add(this.celestialGroup);
     this.root.add(this.megaGroup);
+
+    this._worldSpheres = [];
+    this._shipBroadCenter = new THREE.Vector3();
 
     this.cloudTex = createNebulaCloudTexture(303);
     this.dustTex = createGlowSpriteTexture(false);
@@ -683,7 +772,8 @@ export class SpaceEnvironment {
 
     const variantCounts = [140, 140, 140];
     variantCounts.forEach((count, vIdx) => {
-      const [geo0, geo1, geo2] = createAsteroidLODGeometries(19 + vIdx * 47);
+      const { geometries, colliderData } = createAsteroidLODGeometries(19 + vIdx * 47);
+      const [geo0, geo1, geo2] = geometries;
 
       const lod0Mesh = new THREE.InstancedMesh(geo0, this.asteroidMat, count);
       const lod1Mesh = new THREE.InstancedMesh(geo1, this.asteroidMat, count);
@@ -709,19 +799,22 @@ export class SpaceEnvironment {
         const sx = radius * (0.82 + rng() * 0.36);
         const sy = radius * (0.76 + rng() * 0.34);
         const sz = radius * (0.82 + rng() * 0.36);
+        const rot = new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28);
 
         items.push({
           pos: new THREE.Vector3(x, y, z),
-          rot: new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28),
+          rot,
+          quat: new THREE.Quaternion().setFromEuler(rot),
           rotSpeed: new THREE.Vector3((rng() - 0.5) * 0.22, (rng() - 0.5) * 0.22, (rng() - 0.5) * 0.18),
           scale: new THREE.Vector3(sx, sy, sz),
-          radius: Math.max(sx, sy, sz) * 0.84,
+          broadphaseR: colliderData.maxRadius * Math.max(sx, sy, sz),
           lod: 2
         });
       }
 
       this.asteroidGroups.push({
         lodMeshes: [lod0Mesh, lod1Mesh, lod2Mesh],
+        colliderData,
         items
       });
     });
@@ -756,6 +849,7 @@ export class SpaceEnvironment {
     for (const spec of debrisSpecs) {
       const mesh = new THREE.InstancedMesh(spec.geo, this.debrisMat, spec.count);
       mesh.frustumCulled = false;
+      const colliderData = buildMeshColliderData(spec.geo);
       const items = [];
       for (let i = 0; i < spec.count; i++) {
         let x = (rng() - 0.5) * this.debrisSpan * 2;
@@ -765,15 +859,19 @@ export class SpaceEnvironment {
           x += 48;
         }
         const s = 1.8 + Math.pow(rng(), 1.8) * 9.5;
+        const sy = s * (0.7 + rng() * 0.7);
+        const rot = new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28);
         items.push({
           pos: new THREE.Vector3(x, y, z),
-          rot: new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28),
+          rot,
+          quat: new THREE.Quaternion().setFromEuler(rot),
           rotSpeed: new THREE.Vector3((rng() - 0.5) * 0.28, (rng() - 0.5) * 0.28, (rng() - 0.5) * 0.28),
-          scale: new THREE.Vector3(s, s * (0.7 + rng() * 0.7), s)
+          scale: new THREE.Vector3(s, sy, s),
+          broadphaseR: colliderData.maxRadius * Math.max(s, sy)
         });
       }
       this.root.add(mesh);
-      this.debrisGroups.push({ mesh, items });
+      this.debrisGroups.push({ mesh, colliderData, items });
     }
 
     // 3. Volumetric Layered Colored Space Clouds
@@ -839,6 +937,7 @@ export class SpaceEnvironment {
     this._clearGroup(this.celestialGroup);
     this._clearGroup(this.megaGroup);
     this.gates.length = 0;
+    this.derelicts.length = 0;
 
     const sunDir = new THREE.Vector3(...sector.sky.sunDir).normalize();
 
@@ -934,6 +1033,7 @@ export class SpaceEnvironment {
       wreck.rotation.set(...w.rot);
       wreck.scale.setScalar(w.scale);
       this.megaGroup.add(wreck);
+      this.derelicts.push(wreck);
     }
 
     // Harmonize rock, wreckage, dust, horizon mist & cloud palettes to active sector
@@ -986,7 +1086,6 @@ export class SpaceEnvironment {
     this.horizonUniforms.uPlayerPos.value.copy(playerPos);
 
     // 3. Wrap, rotate & dynamically bucket all 420 asteroids into 3 smooth LOD tiers!
-    const pushVec = new THREE.Vector3();
     const astSpan = this.asteroidSpan;
     const astCullDistSq = (this.asteroidFadeEnd + 30) * (this.asteroidFadeEnd + 30);
 
@@ -1038,13 +1137,6 @@ export class SpaceEnvironment {
           lodMeshes[1].setMatrixAt(c1++, this._dummy.matrix);
         } else {
           lodMeshes[2].setMatrixAt(c2++, this._dummy.matrix);
-        }
-
-        // Gentle bumper deflection only needed for nearby rocks
-        const minClear = a.radius + 5.8;
-        if (dist < minClear && dist > 0.001) {
-          this._tmpVec.subVectors(playerPos, a.pos).divideScalar(dist);
-          pushVec.addScaledVector(this._tmpVec, (minClear - dist) * 1.8);
         }
       }
 
@@ -1109,7 +1201,105 @@ export class SpaceEnvironment {
       arr[i + 2] = wrapCoord(arr[i + 2], playerPos.z, dSpan);
     }
     dustAttr.needsUpdate = true;
+  }
 
-    return pushVec;
+  /**
+   * Resolves the deepest collision between the active ship collider (shield sphere or hull spheres)
+   * and all solid world obstacles: BVH LOD1 asteroid meshes, hull wreckage, dead ring gates,
+   * and derelict spinal stations.
+   */
+  resolveShipCollision(shipCollider, shipPos, shipQuat, outContact) {
+    outContact.hit = false;
+    outContact.penetration = 0;
+    outContact.kind = null;
+
+    if (!shipCollider || !shipCollider.spheres || shipCollider.spheres.length === 0) {
+      return outContact;
+    }
+
+    // Transform active ship collider spheres into world space (reusing scratch array)
+    const srcSpheres = shipCollider.spheres;
+    while (this._worldSpheres.length < srcSpheres.length) {
+      this._worldSpheres.push({ center: new THREE.Vector3(), r: 0 });
+    }
+    this._worldSpheres.length = srcSpheres.length;
+
+    for (let i = 0; i < srcSpheres.length; i++) {
+      const src = srcSpheres[i];
+      const dst = this._worldSpheres[i];
+      dst.center.copy(src.offset).applyQuaternion(shipQuat).add(shipPos);
+      dst.r = src.r;
+    }
+
+    const shipBroadCenter = this._shipBroadCenter
+      .copy(shipCollider.broadphaseOffset)
+      .applyQuaternion(shipQuat)
+      .add(shipPos);
+    const shipBroadR = shipCollider.broadphaseRadius;
+
+    // 1. Asteroids (exact LOD1 triangle-mesh BVH + star-shaped inside test)
+    for (let g = 0; g < this.asteroidGroups.length; g++) {
+      const { colliderData, items } = this.asteroidGroups[g];
+      for (let i = 0; i < items.length; i++) {
+        const a = items[i];
+        const maxD = shipBroadR + a.broadphaseR;
+        if (shipBroadCenter.distanceToSquared(a.pos) > maxD * maxD) continue;
+
+        a.quat.setFromEuler(a.rot);
+        const prevPen = outContact.penetration;
+        collideSpheresWithMeshInstance(this._worldSpheres, a.pos, a.quat, a.scale, colliderData, outContact);
+        if (outContact.penetration > prevPen) {
+          outContact.kind = 'asteroid';
+        }
+      }
+    }
+
+    // 2. Torn hull wreckage & structural girders (exact triangle-mesh BVH)
+    for (let g = 0; g < this.debrisGroups.length; g++) {
+      const { colliderData, items } = this.debrisGroups[g];
+      for (let i = 0; i < items.length; i++) {
+        const d = items[i];
+        const maxD = shipBroadR + d.broadphaseR;
+        if (shipBroadCenter.distanceToSquared(d.pos) > maxD * maxD) continue;
+
+        d.quat.setFromEuler(d.rot);
+        const prevPen = outContact.penetration;
+        collideSpheresWithMeshInstance(this._worldSpheres, d.pos, d.quat, d.scale, colliderData, outContact);
+        if (outContact.penetration > prevPen) {
+          outContact.kind = 'debris';
+        }
+      }
+    }
+
+    // 3. Dead Ring Gates (partial torus arc + clamps + spires; central aperture stays flyable!)
+    for (let i = 0; i < this.gates.length; i++) {
+      const gate = this.gates[i];
+      if (!gate.collider) continue;
+      const maxD = shipBroadR + gate.collider.broadphaseR;
+      if (shipBroadCenter.distanceToSquared(gate.group.position) > maxD * maxD) continue;
+
+      const prevPen = outContact.penetration;
+      collideSpheresWithRingGate(this._worldSpheres, gate, outContact);
+      if (outContact.penetration > prevPen) {
+        outContact.kind = 'gate';
+      }
+    }
+
+    // 4. Colossal Derelict Spinal Vessels (lathe hull + nozzle bell + docking collars + dish)
+    for (let i = 0; i < this.derelicts.length; i++) {
+      const station = this.derelicts[i];
+      const col = station.userData.collider;
+      if (!col) continue;
+      const maxD = shipBroadR + col.broadphaseR * station.scale.x;
+      if (shipBroadCenter.distanceToSquared(station.position) > maxD * maxD) continue;
+
+      const prevPen = outContact.penetration;
+      collideSpheresWithDerelictStation(this._worldSpheres, station, outContact);
+      if (outContact.penetration > prevPen) {
+        outContact.kind = 'derelict';
+      }
+    }
+
+    return outContact;
   }
 }

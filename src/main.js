@@ -981,6 +981,7 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
   setTrailsVisible(true);
 
   flight.resetPosition();
+  activeShip.shield?.reset();
   setCameraNearClip(0.25);
   ghostCamera.setActive(false);
   cameraRig.setMode('flight');
@@ -1287,6 +1288,8 @@ if (import.meta.env.DEV) {
       return skybox;
     },
     lightingRig,
+    flight,
+    cameraRig,
     perf,
     getShip: () => activeShip,
     getTrails: () => activeTrails,
@@ -1338,8 +1341,17 @@ function animate() {
     sound.update(0, false);
   } else {
     const input = inputManager.getState();
-    const pushVec = environment.update(dt, flight.position);
-    flight.update(dt, input, pushVec);
+    environment.update(dt, flight.position);
+    const activeCollider = activeShip.getActiveCollider();
+    const collisionResolver = activeCollider
+      ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
+      : null;
+    const impact = flight.update(dt, input, collisionResolver);
+    if (impact) {
+      activeShip.triggerShieldImpact(impact.point, flight.position, flight.quaternion, impact.intensity);
+      cameraRig.triggerImpact(impact.intensity, impact.normal);
+      sound.playShieldImpact(impact.intensity);
+    }
     cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov);
 
     // Update HUD telemetry & subtle dynamic reticle
