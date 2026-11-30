@@ -14,6 +14,7 @@ import {
   createGlowSpriteTexture
 } from '../textures/proceduralTextures.js';
 import { createCelestialBody } from './planetBuilder.js';
+import { buildDebrisCatalog } from './debrisCatalog.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -39,7 +40,7 @@ function wrapCoord(val, center, halfSpan) {
  * cratered asteroid geometries from a single deterministic shape recipe so LOD switches
  * preserve the exact silhouette and crater placement with zero visual snapping!
  */
-function createAsteroidLODGeometries(seed = 11) {
+export function createAsteroidLODGeometries(seed = 11) {
   const rng = mulberry32(seed);
 
   // Shared deterministic crater field & tectonic displacement recipe across all 3 LODs
@@ -182,25 +183,6 @@ function attachHorizonDissolve(material, { fadeStart, fadeEnd, sharedUniforms })
   material.customProgramCacheKey = () => `horizon-dissolve-${fadeStart}-${fadeEnd}`;
 }
 
-/**
- * Creates a curved torn ribbed spacecraft hull plate geometry for realistic wreckage fields
- * (directly inspired by the drifting curved hull arcs in HX_NTQsXYAE-aiO & HX_MzeiWMAAiOPS).
- */
-function createCurvedHullDebrisGeometry() {
-  const geo = new THREE.CylinderGeometry(1.4, 1.4, 1.8, 12, 2, true, 0, Math.PI * 0.55);
-  // Give the curved plate slight jagged warpage
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const rib = Math.abs(y) < 0.15 ? 1.06 : 1.0;
-    pos.setXYZ(i, x * rib, y + Math.sin(x * 3.1) * 0.18, z * rib);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
 // Dead ring gates: fraction of the ring that survived (radians = fraction × 2π), and how
 // many structural pieces have been torn away
 const GATE_ARC_MIN = 0.55;
@@ -218,7 +200,7 @@ const GATE_DRIFT_SPEED = 0.35;
  * a fractured, powered-down megastructure drifting as debris. No lights, no energy track,
  * missing clamps and ribs, twisted modules, torn girders at the break.
  */
-function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 1, { mergeMeshes = true } = {}) {
+export function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 1, { mergeMeshes = true } = {}) {
   const gate = new THREE.Group();
   // Small deterministic LCG so each wreck is different but stable between sector loads
   let state = (seed * 2654435761) >>> 0;
@@ -391,7 +373,7 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
  * Builds a HYPERREALISTIC Colossal Derelict Spinal Vessel / Orbital Engine Tower
  * directly inspired by HX_MzdjWIAAZl2i.jpg, HX_MzdTWYAI3T59.jpg & HX_MzeCW8AAgpeC.jpg!
  */
-function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accentHex, { mergeMeshes = true } = {}) {
+export function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accentHex, { mergeMeshes = true } = {}) {
   const wreck = new THREE.Group();
   const warmMat = new THREE.MeshBasicMaterial({ color: 0xffd066 });
   const accentGlowMat = new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide });
@@ -574,7 +556,7 @@ export class SpaceEnvironment {
     this.gates = [];
     this.derelicts = [];
     this.asteroidGroups = []; // 3 high-poly organic asteroid variants!
-    this.debrisGroups = []; // 2 detailed wreckage variants!
+    this.debrisGroups = []; // 20 gothic-industrial human armada & station wreckage variants!
     this.cloudSprites = [];
     this.activeAsteroidDensity = 1.0;
     this.activeDebrisDensity = 1.0;
@@ -592,9 +574,9 @@ export class SpaceEnvironment {
     this.dustTex = createGlowSpriteTexture(false);
     this.asteroidPBR = createAsteroidPBRTextures(505);
     this.debrisPBR = createHullPBRSet({
-      baseColor: '#4c5c64',
-      accentColor: '#c97b2c',
-      darkColor: '#1d262c',
+      baseColor: '#8d9ca4',
+      accentColor: '#d48b3b',
+      darkColor: '#3d4a52',
       stripeStyle: 'industrial',
       seed: 909,
       size: 512,
@@ -700,18 +682,19 @@ export class SpaceEnvironment {
       });
     });
 
-    // 2. Realistic Torn Industrial Hull Wreckage & Structural Girders with Horizon Dissolve
+    // 2. Gothic-Industrial Armada & Station Wreckage Field (20 distinct instanced models)
     this.debrisSpan = 680;
     this.debrisFadeEnd = 620;
     this.debrisMat = new THREE.MeshStandardMaterial({
-      color: 0x5c727a,
+      color: 0x7a909a,
       map: this.debrisPBR.map,
       normalMap: this.debrisPBR.normalMap,
-      normalScale: new THREE.Vector2(1.4, 1.4),
+      normalScale: new THREE.Vector2(1.45, 1.45),
       roughnessMap: this.debrisPBR.roughnessMap,
       metalnessMap: this.debrisPBR.metalnessMap,
-      roughness: 0.78,
-      metalness: 0.72,
+      roughness: 0.72,
+      metalness: 0.76,
+      vertexColors: true,
       side: THREE.DoubleSide
     });
     attachHorizonDissolve(this.debrisMat, {
@@ -720,39 +703,57 @@ export class SpaceEnvironment {
       sharedUniforms: this.horizonUniforms
     });
 
-    const curvedPlateGeo = createCurvedHullDebrisGeometry();
-    const girderGeo = new THREE.CylinderGeometry(0.18, 0.24, 3.2, 6);
-    const debrisSpecs = [
-      { geo: curvedPlateGeo, count: 110 },
-      { geo: girderGeo, count: 100 }
-    ];
+    const debrisSpecs = buildDebrisCatalog();
 
     for (const spec of debrisSpecs) {
-      const mesh = new THREE.InstancedMesh(spec.geo, this.debrisMat, spec.count);
+      const mesh = new THREE.InstancedMesh(spec.geometry, this.debrisMat, spec.count);
+      mesh.name = `debris_${spec.id}`;
       mesh.frustumCulled = false;
-      const colliderData = buildMeshColliderData(spec.geo);
+      const colliderData = buildMeshColliderData(spec.geometry);
+      const [minS, maxS] = spec.scaleRange;
+      const stretchVar = spec.stretchVariance ?? 0.14;
       const items = [];
       for (let i = 0; i < spec.count; i++) {
         let x = (rng() - 0.5) * this.debrisSpan * 2;
         let y = (rng() - 0.5) * this.debrisSpan * 2;
         let z = (rng() - 0.5) * this.debrisSpan * 2;
         if (Math.hypot(x, y) < 32 && Math.abs(z) < 110) {
-          x += 48;
+          x += (x >= 0 ? 1 : -1) * 48;
         }
-        const s = 1.8 + Math.pow(rng(), 1.8) * 9.5;
-        const sy = s * (0.7 + rng() * 0.7);
+        const s = minS + Math.pow(rng(), 1.85) * (maxS - minS);
+        const sx = s * (1 + (rng() - 0.5) * stretchVar * 0.7);
+        const sy = s * (1 + (rng() - 0.5) * stretchVar * 1.4);
+        const sz = s * (1 + (rng() - 0.5) * stretchVar * 0.7);
         const rot = new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28);
+        // Subtle per-instance weathering & soot variation (warm rust/brass vs cold gunmetal)
+        const lum = 0.80 + rng() * 0.30;
+        const warmth = (rng() - 0.5) * 0.12;
+        const tint = new THREE.Color(
+          THREE.MathUtils.clamp(lum + warmth, 0.55, 1.15),
+          THREE.MathUtils.clamp(lum + warmth * 0.35, 0.55, 1.15),
+          THREE.MathUtils.clamp(lum - warmth * 0.65, 0.55, 1.15)
+        );
+        mesh.setColorAt(i, tint);
+
+        // Larger capital-ship hulks tumble more slowly and ponderously than small shards
+        const spinFactor = THREE.MathUtils.clamp(4.5 / Math.max(2.0, s), 0.28, 1.15);
         items.push({
           pos: new THREE.Vector3(x, y, z),
           rot,
           quat: new THREE.Quaternion().setFromEuler(rot),
-          rotSpeed: new THREE.Vector3((rng() - 0.5) * 0.28, (rng() - 0.5) * 0.28, (rng() - 0.5) * 0.28),
-          scale: new THREE.Vector3(s, sy, s),
-          broadphaseR: colliderData.maxRadius * Math.max(s, sy)
+          rotSpeed: new THREE.Vector3(
+            (rng() - 0.5) * 0.24 * spinFactor,
+            (rng() - 0.5) * 0.24 * spinFactor,
+            (rng() - 0.5) * 0.24 * spinFactor
+          ),
+          scale: new THREE.Vector3(sx, sy, sz),
+          tint,
+          broadphaseR: colliderData.maxRadius * Math.max(sx, sy, sz)
         });
       }
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       this.root.add(mesh);
-      this.debrisGroups.push({ mesh, colliderData, items });
+      this.debrisGroups.push({ id: spec.id, name: spec.name, category: spec.category, mesh, colliderData, items });
     }
 
     // 3. Volumetric Layered Colored Space Clouds
@@ -985,7 +986,7 @@ export class SpaceEnvironment {
     // Harmonize rock, wreckage, dust, horizon mist & cloud palettes to active map
     this.asteroidMat.color.setHex(sector.asteroidColor).offsetHSL(0, 0, 0.14);
     this.asteroidFarMat.color.copy(this.asteroidMat.color);
-    this.debrisMat.color.setHex(sector.megaHullColor).offsetHSL(0, 0, 0.16);
+    this.debrisMat.color.setHex(sector.megaHullColor).offsetHSL(0, 0, 0.22);
     this.dustMat.color.setHex(sector.dustColor);
     this.horizonUniforms.uHazeColor.value.setHex(sector.fogColor);
 
@@ -1179,10 +1180,13 @@ export class SpaceEnvironment {
         this._dummy.rotation.copy(d.rot);
         this._dummy.scale.copy(d.scale);
         this._dummy.updateMatrix();
-        mesh.setMatrixAt(count++, this._dummy.matrix);
+        mesh.setMatrixAt(count, this._dummy.matrix);
+        mesh.setColorAt(count, d.tint);
+        count++;
       }
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
     // 5. Volumetric space clouds

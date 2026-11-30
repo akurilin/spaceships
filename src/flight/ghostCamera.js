@@ -8,13 +8,14 @@ const LOOK_SENSITIVITY = 0.0032;
 const PAN_SPEED_FACTOR = 0.00145; // world units per px per unit of moveSpeed
 
 /**
- * Fast spectator / Unreal-viewport style ghost camera for inspecting ship models up close.
+ * Fast spectator / Unreal-viewport style ghost camera for inspecting models up close.
  * - WASD / Arrow keys: free-fly forward/back/strafe along view direction
  * - E / Space: float up, Q / C / Ctrl: float down
  * - Shift: fast sprint (2.4x), Alt: precision macro mode (0.28x)
- * - Left or Right mouse drag (or pointer lock via L): smooth free-look
- * - Middle mouse drag: Unreal Editor-style pan along the current view plane (local right & up)
- * - Mouse wheel: dolly forward/back along look ray (Shift+wheel or [ / ] adjusts base fly speed)
+ * - Click viewport (desktop): captures mouse for free-look until Esc (just like flight mode)
+ * - Touch drag (mobile): smooth free-look
+ * - Middle mouse drag (unlocked): Unreal Editor-style pan along the current view plane
+ * - Mouse wheel: dolly forward/back along look ray (- / = adjusts base fly speed)
  */
 export class GhostCameraController {
   constructor(camera, canvas, { moveSpeed = 36, sensitivity = 1.0, invertY = false, onSpeedChange = null } = {}) {
@@ -138,16 +139,28 @@ export class GhostCameraController {
     return out.copy(this.position).addScaledVector(this._forward, distance);
   }
 
+  requestMouseCapture() {
+    if (!this.active || !this.canvas.requestPointerLock || this.pointerLocked) return;
+    try {
+      const res = this.canvas.requestPointerLock();
+      res?.catch?.(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+
+  releaseMouseCapture() {
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+  }
+
   togglePointerLock() {
     if (!this.active) return;
     if (document.pointerLockElement === this.canvas) {
-      document.exitPointerLock?.();
+      this.releaseMouseCapture();
     } else {
-      try {
-        this.canvas.requestPointerLock?.()?.catch?.(() => {});
-      } catch {
-        /* ignore */
-      }
+      this.requestMouseCapture();
     }
   }
 
@@ -161,11 +174,11 @@ export class GhostCameraController {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
-      if (e.code === 'BracketRight' || e.code === 'Equal') {
+      if (e.code === 'Equal') {
         this.setMoveSpeed(this.moveSpeed * 1.25);
         return;
       }
-      if (e.code === 'BracketLeft' || e.code === 'Minus') {
+      if (e.code === 'Minus') {
         this.setMoveSpeed(this.moveSpeed / 1.25);
         return;
       }
@@ -214,29 +227,35 @@ export class GhostCameraController {
       if (!this.active) return;
       if (this.pointerLocked) return;
 
-      let mode = null;
       if (e.pointerType === 'mouse') {
         if (e.button === 1) {
           e.preventDefault();
-          mode = 'pan';
-        } else if (e.button === 0 || e.button === 2) {
-          mode = 'look';
-        } else {
+          this._glide = null;
+          this.dragging = true;
+          this.dragMode = 'pan';
+          this.dragPointerId = e.pointerId;
+          this.lastX = e.clientX;
+          this.lastY = e.clientY;
+          this.canvas.style.cursor = 'grabbing';
+          this.canvas.setPointerCapture?.(e.pointerId);
           return;
         }
-      } else {
-        mode = 'look';
+        if (e.button === 0 || e.button === 2) {
+          // Desktop: capture mouse on click for free-look until Esc (just like flight mode)
+          this._glide = null;
+          this.requestMouseCapture();
+          return;
+        }
+        return;
       }
 
+      // Touch / pen fallback: drag to look
       this._glide = null;
       this.dragging = true;
-      this.dragMode = mode;
+      this.dragMode = 'look';
       this.dragPointerId = e.pointerId;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
-      if (mode === 'pan') {
-        this.canvas.style.cursor = 'grabbing';
-      }
       this.canvas.setPointerCapture?.(e.pointerId);
     });
 

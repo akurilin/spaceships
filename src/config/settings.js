@@ -3,11 +3,12 @@ import { SHIP_ROSTER } from '../ships/shipBuilder.js';
 
 /**
  * Canonical app modes:
- *  - 'menu'     : Starting main menu (live hangar preview, switch maps/ships, launch flight, enter ship view, settings)
+ *  - 'menu'     : Starting main menu (select map/ship, launch flight, open Developer sub-menu, settings)
  *  - 'flight'   : Regular third-person space flight game mode
- *  - 'shipview' : Unreal-style grid test arena displaying all ships slowly rotating on Y with fast ghost camera
+ *  - 'shipview' : Developer visualizer arena (ships, objects/debris, planets, or asteroids)
  */
 export const MODES = ['menu', 'flight', 'shipview'];
+export const DEV_VIEWS = ['ships', 'objects', 'planets', 'asteroids'];
 
 const MODE_ALIASES = {
   menu: 'menu',
@@ -24,11 +25,43 @@ const MODE_ALIASES = {
   gallery: 'shipview',
   ships: 'shipview',
   viewer: 'shipview',
-  test: 'shipview'
+  test: 'shipview',
+  dev: 'shipview',
+  developer: 'shipview',
+  objects: 'shipview',
+  debris: 'shipview',
+  planets: 'shipview',
+  asteroids: 'shipview'
 };
+
+const VIEW_ALIASES = {
+  ships: 'ships',
+  ship: 'ships',
+  shipview: 'ships',
+  craft: 'ships',
+  objects: 'objects',
+  object: 'objects',
+  debris: 'objects',
+  props: 'objects',
+  wreckage: 'objects',
+  planets: 'planets',
+  planet: 'planets',
+  celestials: 'planets',
+  moons: 'planets',
+  worlds: 'planets',
+  asteroids: 'asteroids',
+  asteroid: 'asteroids',
+  rocks: 'asteroids'
+};
+
+export function resolveDevView(raw) {
+  if (!raw) return 'ships';
+  return VIEW_ALIASES[String(raw).trim().toLowerCase()] || 'ships';
+}
 
 export const DEFAULT_SETTINGS = {
   mode: 'menu',
+  view: 'ships', // 'ships' | 'objects' | 'planets' | 'asteroids'
   map: MAPS[0].id,
   ship: SHIP_ROSTER[0].id,
   // Gameplay / Controls
@@ -139,8 +172,18 @@ export function parseSettingsFromUrl(search = window.location.search) {
 
   const rawMode = get('mode', 'm');
   if (rawMode) {
-    const mapped = MODE_ALIASES[rawMode.trim().toLowerCase()];
+    const cleanMode = rawMode.trim().toLowerCase();
+    const mapped = MODE_ALIASES[cleanMode];
     if (mapped) settings.mode = mapped;
+    // Direct shorthand like ?mode=objects, ?mode=debris, ?mode=planets, ?mode=asteroids
+    if (VIEW_ALIASES[cleanMode]) {
+      settings.view = VIEW_ALIASES[cleanMode];
+    }
+  }
+
+  const rawView = get('view', 'visualizer', 'viz');
+  if (rawView) {
+    settings.view = resolveDevView(rawView);
   }
 
   const rawMap = get('map', 'sector');
@@ -241,12 +284,17 @@ export function buildUrlFromSettings(settings, { includeCamera = null, includeLo
 
   const includeCore = settings.mode !== 'menu';
   if (includeCore || settings.mode !== DEFAULT_SETTINGS.mode) {
-    params.set('mode', settings.mode);
+    if (settings.mode === 'shipview' && settings.view && settings.view !== 'ships') {
+      params.set('mode', 'dev');
+      params.set('view', settings.view);
+    } else {
+      params.set('mode', settings.mode);
+    }
   }
   if (settings.mode === 'flight' || settings.map !== DEFAULT_SETTINGS.map) {
     params.set('map', settings.map);
   }
-  if (includeCore || settings.ship !== DEFAULT_SETTINGS.ship) {
+  if ((settings.mode === 'flight' || (settings.mode === 'shipview' && settings.view === 'ships')) || settings.ship !== DEFAULT_SETTINGS.ship) {
     params.set('ship', settings.ship);
   }
 

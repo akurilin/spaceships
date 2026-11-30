@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { createPlanetTexture } from '../textures/proceduralTextures.js';
 import {
   CUBE_FACE_DIR_GLSL,
   bakeShaderToCubeRenderTarget
@@ -858,69 +857,370 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
   };
 }
 
+// ============================================================================
+// SEAMLESS 3D SPHERICAL PROCEDURAL SHADERS FOR CLASSIC PLANETS & MOONS
+// Evaluates craters, mineral maria, and turbulent atmospheric bands in true 3D
+// unit-sphere coordinates (zero equirectangular UV seams, zero polar pinching!).
+// ============================================================================
+const CLASSIC_SPHERE_GLSL = /* glsl */ `
+  uniform vec3 uSeedOffset;
+  uniform vec3 uBaseColor;
+  uniform vec3 uSecondaryColor;
+  uniform float uIsMoon;
+
+  vec3 pHash33(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+  }
+
+  /**
+   * Evaluates one isotropic 3D spherical crater layer on unit-sphere direction p.
+   * Because distances are measured in true 3D chord space on the unit sphere, every
+   * crater is perfectly circular everywhere — including across poles and meridians.
+   */
+  vec2 evalCraterOctave(vec3 p, float scale, vec3 offset, float density, float minR, float maxR) {
+    vec3 q = p * scale + offset;
+    vec3 baseCell = floor(q);
+
+    float heightDelta = 0.0;
+    float rimMask = 0.0;
+
+    for (int dz = -1; dz <= 1; dz++) {
+      for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+          vec3 cell = baseCell + vec3(float(dx), float(dy), float(dz));
+          vec3 rnd = pHash33(cell);
+          if (rnd.z > density) continue;
+
+          // Jittered feature point in cell, projected cleanly onto the unit sphere
+          vec3 rawPt = cell + 0.16 + 0.68 * rnd - offset;
+          float rawLen = length(rawPt);
+          // Only accept cells whose center lies near the sphere shell to avoid duplicates
+          if (abs(rawLen - scale) > 0.72) continue;
+
+          vec3 centerDir = rawPt / max(rawLen, 0.0001);
+          float chord = length(p - centerDir) * scale;
+          float r = mix(minR, maxR, fract(rnd.x * 13.71 + rnd.y * 7.13));
+
+          if (chord < r * 1.48) {
+            // Subtle rocky edge irregularity so rims feel geological, not drawn with a compass
+            float rough = (pNoise(p * scale * 4.8 + rnd * 19.0) - 0.5) * 0.11 * r;
+            float u = max((chord + rough) / r, 0.0);
+
+            if (u < 1.0) {
+              // Concave impact bowl with slightly flattened floor + subtle central peak on large craters
+              float bowl = (1.0 - smoothstep(0.0, 1.0, u * u));
+              float floorFlat = smoothstep(0.0, 0.65, u);
+              float centralPeak = smoothstep(0.32, 0.0, u) * smoothstep(0.36, 0.52, r) * 0.22;
+              heightDelta -= bowl * (0.65 + 0.35 * floorFlat) - centralPeak;
+            }
+            // Gently raised ejecta collar ring around crater lip
+            float rim = exp(-pow((u - 1.01) * 4.8, 2.0));
+            heightDelta += rim * 0.28;
+            rimMask = max(rimMask, rim);
+          }
+        }
+      }
+    }
+    return vec2(heightDelta, rimMask);
+  }
+
+  /**
+   * Evaluates surface height & albedo for either a rocky cratered moon (uIsMoon > 0.5)
+   * or a banded turbulent atmospheric world (uIsMoon <= 0.5) in pure 3D space.
+   */
+  void evalClassicSurface(vec3 p, out vec3 albedo, out float height) {
+    if (uIsMoon > 0.5) {
+      // 1. Broad volcanic maria & silicate highland strata
+      vec3 q = p * 3.4 + uSeedOffset;
+      float maria = pFbm5(q * 0.78);
+      float regolith = pFbm5(q * 2.4 - uSeedOffset * 0.5);
+      float grit = pFbm4(p * 26.0 + uSeedOffset);
+
+      // 2. Three isotropic 3D spherical crater scales (major basins, medium impacts, micro-pitting)
+      vec2 cLarge = evalCraterOctave(p, 2.4, uSeedOffset * 0.7, 0.44, 0.24, 0.46);
+      vec2 cMed   = evalCraterOctave(p, 5.2, uSeedOffset * 1.3 + vec3(5.2, -3.1, 2.7), 0.42, 0.19, 0.38);
+      vec2 cSmall = evalCraterOctave(p, 11.0, uSeedOffset * 2.1 + vec3(-7.4, 4.3, -1.9), 0.34, 0.16, 0.32);
+
+      float craterH = cLarge.x * 0.62 + cMed.x * 0.36 + cSmall.x * 0.18;
+      float ejectaRim = clamp(cLarge.y * 0.65 + cMed.y * 0.38 + cSmall.y * 0.18, 0.0, 1.0) * (0.45 + 0.55 * grit);
+      float bowlDark = clamp(-craterH * 0.78, 0.0, 0.68);
+
+      height = maria * 0.32 + regolith * 0.20 + grit * 0.06 + craterH * 0.78;
+
+      // Blend dusty highlands, darker basaltic maria basins, darkened crater floors & subtle sunlit rim dust
+      float highlandMask = smoothstep(0.36, 0.66, maria * 0.72 + regolith * 0.28);
+      vec3 col = mix(uSecondaryColor, uBaseColor, highlandMask);
+      col *= 0.86 + grit * 0.28;
+      col = mix(col, uSecondaryColor * 0.62, bowlDark);
+      vec3 rimDust = mix(uBaseColor, vec3(0.95, 0.92, 0.85), 0.20);
+      col = mix(col, rimDust, ejectaRim * 0.16);
+      albedo = col;
+    } else {
+      // Banded atmospheric giant / desert world with 3D domain-warped jet-streams & polar hoods
+      float lat = p.y;
+      float polar = smoothstep(0.64, 0.95, abs(lat));
+
+      // 3D anisotropic flow warp (zero meridian seam, smooth polar vortex calm!)
+      vec3 q = p * 3.1 + uSeedOffset;
+      float warpA = pFbm4(q * 0.95);
+      float warpB = pFbm5(vec3(p.x * 2.4, p.y * 6.8, p.z * 2.4) + uSeedOffset + vec3(warpA * 1.5, -warpA * 0.45, warpA * 1.3));
+      float wisps = pFbm4(vec3(p.x * 7.5, p.y * 16.0, p.z * 7.5) - uSeedOffset + warpB * 1.8);
+
+      float flowAmp = 1.0 - polar * 0.62;
+      float bandY = lat * 9.2 + (warpA - 0.5) * 1.85 * flowAmp + (warpB - 0.5) * 1.05 * flowAmp;
+
+      float b1 = 0.5 + 0.5 * sin(bandY * 1.25);
+      float b2 = 0.5 + 0.5 * sin(bandY * 2.65 + 1.35 + warpB * 1.6);
+      float b3 = 0.5 + 0.5 * cos(bandY * 0.55 - 0.6);
+      float bandMix = clamp(b1 * 0.52 + b2 * 0.28 + b3 * 0.20, 0.0, 1.0);
+
+      // Soft filled anticyclonic storm ovals (pure 3D spherical placement, mid/low latitudes only, no hollow ring!)
+      vec3 stormDir = normalize(vec3(p.x, p.y * 1.85, p.z));
+      vec2 stormCell = evalCraterOctave(stormDir, 2.7, uSeedOffset * 1.4, 0.30, 0.14, 0.26);
+      float stormCore = clamp(max(-stormCell.x, 0.0) * 1.15, 0.0, 1.0) * (1.0 - polar);
+
+      vec3 lightBand = mix(uBaseColor, vec3(0.96, 0.94, 0.88), 0.26);
+      vec3 deepBand = mix(uSecondaryColor, uSecondaryColor * 0.72, 0.35);
+      vec3 col = mix(deepBand, uBaseColor, smoothstep(0.18, 0.78, bandMix));
+      col = mix(col, lightBand, smoothstep(0.66, 0.94, bandMix * 0.75 + wisps * 0.32) * 0.68);
+      // Soft filled storm vortex tint
+      col = mix(col, mix(uSecondaryColor, lightBand, 0.45), stormCore * 0.48);
+      // Darkened cyclonic polar hoods (like Saturn/Jupiter)
+      col = mix(col, uSecondaryColor * 0.74, polar * 0.55);
+
+      height = bandMix * 0.28 + wisps * 0.14 + stormCore * 0.22;
+      albedo = col;
+    }
+  }
+
+  vec3 evalClassicReliefNormal(vec3 p, float h) {
+    float eps = 0.008;
+    vec3 t1 = normalize(abs(p.y) < 0.92 ? cross(vec3(0.0, 1.0, 0.0), p) : cross(vec3(1.0, 0.0, 0.0), p));
+    vec3 t2 = cross(p, t1);
+    vec3 dummyA;
+    float h1, h2;
+    evalClassicSurface(normalize(p + t1 * eps), dummyA, h1);
+    evalClassicSurface(normalize(p + t2 * eps), dummyA, h2);
+    float relief = uIsMoon > 0.5 ? 3.2 : 0.75;
+    return normalize(p - t1 * (h1 - h) * relief - t2 * (h2 - h) * relief);
+  }
+`;
+
+const CLASSIC_BAKE_ALBEDO_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  ${CUBE_FACE_DIR_GLSL}
+  ${NOISE_GLSL}
+  ${CLASSIC_SPHERE_GLSL}
+
+  void main() {
+    vec3 p = cubeFaceDir(vUv, uFace);
+    vec3 albedo;
+    float h;
+    evalClassicSurface(p, albedo, h);
+    gl_FragColor = vec4(albedo, clamp(h * 0.5 + 0.5, 0.0, 1.0));
+  }
+`;
+
+const CLASSIC_BAKE_NORMAL_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  ${CUBE_FACE_DIR_GLSL}
+  ${NOISE_GLSL}
+  ${CLASSIC_SPHERE_GLSL}
+
+  void main() {
+    vec3 p = cubeFaceDir(vUv, uFace);
+    vec3 dummyA;
+    float h;
+    evalClassicSurface(p, dummyA, h);
+    vec3 n = evalClassicReliefNormal(p, h);
+    gl_FragColor = vec4(n * 0.5 + 0.5, 1.0);
+  }
+`;
+
+const CLASSIC_RUNTIME_VERT = /* glsl */ `
+  varying vec3 vLocalDir;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  void main() {
+    vLocalDir = normalize(position);
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const CLASSIC_BAKED_RUNTIME_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec3 vLocalDir;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+
+  uniform samplerCube uAlbedoCube;
+  uniform samplerCube uNormalCube;
+  uniform mat3 uSurfaceRot;
+  uniform vec3 uSunDir;
+  uniform vec3 uShadowTint;
+  uniform vec3 uAtmoColor;
+
+  void main() {
+    vec3 dir = normalize(vLocalDir);
+    vec3 n = normalize(vWorldNormal);
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 l = normalize(uSunDir);
+
+    vec3 albedo = textureCube(uAlbedoCube, dir).rgb;
+    vec3 localN = normalize(textureCube(uNormalCube, dir).xyz * 2.0 - 1.0);
+    vec3 litNormal = normalize(uSurfaceRot * localN);
+
+    float ndlRaw = dot(n, l);
+    float ndl = dot(litNormal, l);
+    float diffuse = smoothstep(-0.20, 0.76, ndl);
+    float dayMask = smoothstep(-0.24, 0.14, ndlRaw);
+
+    vec3 nightCol = albedo * 0.12 + uShadowTint * 0.45;
+    vec3 dayCol = albedo * (0.28 + 1.04 * diffuse);
+    vec3 lit = mix(nightCol, dayCol, dayMask);
+
+    float fresnel = pow(max(1.0 - max(dot(n, v), 0.0), 0.0001), 3.1);
+    float rimLit = smoothstep(-0.35, 0.55, ndlRaw);
+    lit += uAtmoColor * fresnel * (0.22 + 0.78 * rimLit);
+
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const CLASSIC_LIVE_RUNTIME_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec3 vLocalDir;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+
+  uniform mat3 uSurfaceRot;
+  uniform vec3 uSunDir;
+  uniform vec3 uShadowTint;
+  uniform vec3 uAtmoColor;
+  ${NOISE_GLSL}
+  ${CLASSIC_SPHERE_GLSL}
+
+  void main() {
+    vec3 dir = normalize(vLocalDir);
+    vec3 n = normalize(vWorldNormal);
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 l = normalize(uSunDir);
+
+    vec3 albedo;
+    float h;
+    evalClassicSurface(dir, albedo, h);
+    vec3 localN = evalClassicReliefNormal(dir, h);
+    vec3 litNormal = normalize(uSurfaceRot * localN);
+
+    float ndlRaw = dot(n, l);
+    float ndl = dot(litNormal, l);
+    float diffuse = smoothstep(-0.20, 0.76, ndl);
+    float dayMask = smoothstep(-0.24, 0.14, ndlRaw);
+
+    vec3 nightCol = albedo * 0.12 + uShadowTint * 0.45;
+    vec3 dayCol = albedo * (0.28 + 1.04 * diffuse);
+    vec3 lit = mix(nightCol, dayCol, dayMask);
+
+    float fresnel = pow(max(1.0 - max(dot(n, v), 0.0), 0.0001), 3.1);
+    float rimLit = smoothstep(-0.35, 0.55, ndlRaw);
+    lit += uAtmoColor * fresnel * (0.22 + 0.78 * rimLit);
+
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
 /**
- * Classic procedural-canvas distant planet / moon with Fresnel atmospheric halo.
+ * Seamless 3D spherical procedural planet / moon with baked GPU cubemap relief normals
+ * (zero UV seams, zero polar pinching) and soft Fresnel atmospheric halo.
  */
-function createClassicPlanet(cfg, sunDirVec) {
+function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false, bake = true } = {}) {
   const group = new THREE.Group();
-  const tex = createPlanetTexture(cfg.baseColor, cfg.secondaryColor, Math.floor(cfg.radius * 7));
+  const seed = cfg.seed ?? Math.floor((cfg.radius || 100) * 7);
+  const seedOffset = new THREE.Vector3(
+    ((seed * 17.3) % 41) - 20.5,
+    ((seed * 31.7) % 41) - 20.5,
+    ((seed * 53.1) % 41) - 20.5
+  );
+  const isMoon = cfg.type === 'moon' ? 1.0 : 0.0;
+  const baseColor = new THREE.Color(cfg.baseColor || '#a8b8c0');
+  const secondaryColor = new THREE.Color(cfg.secondaryColor || '#485862');
+  const useBaked = Boolean(bake && renderer);
 
-  const geo = new THREE.SphereGeometry(cfg.radius, 56, 40);
+  const bakeUniforms = {
+    uSeedOffset: { value: seedOffset },
+    uBaseColor: { value: baseColor },
+    uSecondaryColor: { value: secondaryColor },
+    uIsMoon: { value: isMoon }
+  };
+
+  let albedoCubeRT = null;
+  let normalCubeRT = null;
+  const bakeSize = isMobile ? 256 : 512;
+
+  const bakeClassicCubemaps = () => {
+    if (!useBaked) return;
+    albedoCubeRT = bakeShaderToCubeRenderTarget(renderer, {
+      size: bakeSize,
+      type: THREE.UnsignedByteType,
+      generateMipmaps: true,
+      fragmentShader: CLASSIC_BAKE_ALBEDO_FRAG,
+      uniforms: bakeUniforms,
+      existingTarget: albedoCubeRT
+    });
+    normalCubeRT = bakeShaderToCubeRenderTarget(renderer, {
+      size: bakeSize,
+      type: THREE.UnsignedByteType,
+      generateMipmaps: true,
+      fragmentShader: CLASSIC_BAKE_NORMAL_FRAG,
+      uniforms: bakeUniforms,
+      existingTarget: normalCubeRT
+    });
+  };
+
+  if (useBaked) {
+    bakeClassicCubemaps();
+  }
+
+  const surfaceUniforms = {
+    uSunDir: { value: sunDirVec.clone().normalize() },
+    uShadowTint: { value: new THREE.Color(cfg.shadowTint || '#0a1f28') },
+    uAtmoColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') },
+    uSurfaceRot: { value: new THREE.Matrix3() },
+    ...(useBaked
+      ? {
+          uAlbedoCube: { value: albedoCubeRT.texture },
+          uNormalCube: { value: normalCubeRT.texture }
+        }
+      : bakeUniforms)
+  };
+
+  const geo = new THREE.SphereGeometry(cfg.radius, 64, 48);
   const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uMap: { value: tex },
-      uSunDir: { value: sunDirVec.clone().normalize() },
-      uShadowTint: { value: new THREE.Color(cfg.shadowTint || '#0a1f28') },
-      uAtmoColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') }
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        vUv = uv;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-
-      uniform sampler2D uMap;
-      uniform vec3 uSunDir;
-      uniform vec3 uShadowTint;
-      uniform vec3 uAtmoColor;
-
-      void main() {
-        vec3 n = normalize(vWorldNormal);
-        vec3 v = normalize(cameraPosition - vWorldPos);
-        vec3 l = normalize(uSunDir);
-
-        vec3 albedo = texture2D(uMap, vUv).rgb;
-        float ndl = dot(n, l);
-        float diffuse = smoothstep(-0.22, 0.72, ndl);
-
-        vec3 lit = mix(albedo * 0.16 + uShadowTint * 0.45, albedo * 1.18, diffuse);
-
-        float fresnel = pow(max(1.0 - max(dot(n, v), 0.0), 0.0001), 3.2);
-        float rimLit = smoothstep(-0.35, 0.55, ndl);
-        lit += uAtmoColor * fresnel * (0.28 + 0.85 * rimLit);
-
-        gl_FragColor = vec4(lit, 1.0);
-      }
-    `,
+    uniforms: surfaceUniforms,
+    vertexShader: CLASSIC_RUNTIME_VERT,
+    fragmentShader: useBaked ? CLASSIC_BAKED_RUNTIME_FRAG : CLASSIC_LIVE_RUNTIME_FRAG,
     fog: false
   });
 
   const planet = new THREE.Mesh(geo, mat);
   group.add(planet);
 
-  const haloGeo = new THREE.SphereGeometry(cfg.radius * 1.075, 40, 32);
+  const syncRotationUniform = () => {
+    group.updateMatrixWorld(true);
+    planet.getWorldQuaternion(_tmpQuat);
+    _tmpMat4.makeRotationFromQuaternion(_tmpQuat);
+    surfaceUniforms.uSurfaceRot.value.setFromMatrix4(_tmpMat4);
+  };
+  syncRotationUniform();
+
+  const haloGeo = new THREE.SphereGeometry(cfg.radius * 1.09, 48, 36);
   const haloMat = new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') },
@@ -945,9 +1245,14 @@ function createClassicPlanet(cfg, sunDirVec) {
       void main() {
         vec3 n = normalize(vNormal);
         vec3 v = normalize(cameraPosition - vWorldPos);
-        float rim = pow(max(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 0.0001), 2.8);
+        // Smooth radial limb glow that peaks near planet edge and fades to zero at outer sphere boundary
+        float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+        // BackSide halo is depth-occluded behind the planet (ndv > ~0.40), so visible rim spans 0..0.40:
+        // peaks softly at the planet limb and falls smoothly to zero at the outer sphere edge.
+        float rim = smoothstep(0.0, 0.40, ndv);
+        float glow = rim * rim;
         float sunSide = smoothstep(-0.35, 0.65, dot(n, normalize(uSunDir)));
-        float alpha = rim * (0.2 + 0.55 * sunSide);
+        float alpha = clamp(glow * (0.16 + 0.58 * sunSide), 0.0, 0.82);
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
@@ -963,7 +1268,8 @@ function createClassicPlanet(cfg, sunDirVec) {
     const ringGeo = new THREE.RingGeometry(cfg.radius * 1.32, cfg.radius * 2.08, 96);
     const ringMat = new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color(cfg.ringColor || '#f2c16b') }
+        uColor: { value: new THREE.Color(cfg.ringColor || '#f2c16b') },
+        uPlanetRadius: { value: cfg.radius }
       },
       vertexShader: /* glsl */ `
         varying vec2 vPos;
@@ -976,10 +1282,12 @@ function createClassicPlanet(cfg, sunDirVec) {
         precision mediump float;
         varying vec2 vPos;
         uniform vec3 uColor;
+        uniform float uPlanetRadius;
         void main() {
-          float r = length(vPos);
-          float bands = 0.5 + 0.35 * sin(r * 0.48) + 0.15 * cos(r * 1.35);
-          gl_FragColor = vec4(uColor, clamp(bands, 0.0, 1.0) * 0.36);
+          float r = length(vPos) / max(uPlanetRadius, 1.0);
+          float bands = 0.5 + 0.32 * sin(r * 46.0) + 0.18 * cos(r * 112.0);
+          float edge = smoothstep(1.32, 1.40, r) * (1.0 - smoothstep(1.96, 2.08, r));
+          gl_FragColor = vec4(uColor, clamp(bands, 0.0, 1.0) * edge * 0.42);
         }
       `,
       transparent: true,
@@ -996,8 +1304,21 @@ function createClassicPlanet(cfg, sunDirVec) {
   return {
     group,
     planet,
+    isBaked: useBaked,
+    rebake: bakeClassicCubemaps,
+    dispose() {
+      if (useBaked) {
+        surfaceUniforms.uAlbedoCube.value = null;
+        surfaceUniforms.uNormalCube.value = null;
+      }
+      albedoCubeRT?.dispose();
+      normalCubeRT?.dispose();
+      albedoCubeRT = null;
+      normalCubeRT = null;
+    },
     update(dt) {
       planet.rotation.y += dt * (cfg.rotationSpeed ?? 0.008);
+      syncRotationUniform();
     }
   };
 }
@@ -1009,5 +1330,5 @@ export function createCelestialBody(cfg, sunDirVec, options = {}) {
   if (cfg.shaderStyle === 'colossal-atmo') {
     return createColossalAtmoPlanet(cfg, sunDirVec, options);
   }
-  return createClassicPlanet(cfg, sunDirVec);
+  return createClassicPlanet(cfg, sunDirVec, options);
 }

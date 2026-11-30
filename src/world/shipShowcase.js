@@ -9,7 +9,7 @@ const SHIP_ELEVATION = 4.6;
  * Each tile represents a 10m x 10m macro cell subdivided into 1m squares and 5m half-lines,
  * with subtle checker shading, precision corner ticks, and classic UE amber-orange major accents.
  */
-function createUnrealGridTextures(maxAnisotropy = 8) {
+export function createUnrealGridTextures(maxAnisotropy = 8) {
   const size = 1024;
   const cells = 10;
   const cellPx = size / cells;
@@ -150,7 +150,7 @@ function createUnrealGridTextures(maxAnisotropy = 8) {
 /**
  * Generates a floor turntable decal texture with degree ticks and bay label.
  */
-function createBayPadTexture(bayIndex, shipCfg, maxAnisotropy = 8) {
+export function createLabelPadTexture(topLine, bottomLine = '', maxAnisotropy = 8, accentColor = '#f0a243') {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -197,7 +197,7 @@ function createBayPadTexture(bayIndex, shipCfg, maxAnisotropy = 8) {
     const major = deg % 45 === 0;
     const r0 = major ? 392 : 405;
     const r1 = 420;
-    ctx.strokeStyle = major ? '#f0a243' : 'rgba(255, 255, 255, 0.4)';
+    ctx.strokeStyle = major ? accentColor : 'rgba(255, 255, 255, 0.4)';
     ctx.lineWidth = major ? 4 : 2;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(rad) * r0, cy + Math.sin(rad) * r0);
@@ -218,12 +218,14 @@ function createBayPadTexture(bayIndex, shipCfg, maxAnisotropy = 8) {
   // Floor stencil nameplate on front edge (+Z side = bottom of canvas)
   ctx.save();
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#f0a243';
-  ctx.font = '700 32px "JetBrains Mono", monospace';
-  ctx.fillText(`BAY 0${bayIndex + 1} // ${shipCfg.callsign}`, cx, size - 54);
-  ctx.fillStyle = 'rgba(235, 240, 246, 0.72)';
-  ctx.font = '500 22px "JetBrains Mono", monospace';
-  ctx.fillText(shipCfg.name.toUpperCase(), cx, size - 22);
+  ctx.fillStyle = accentColor;
+  ctx.font = '700 30px "JetBrains Mono", monospace';
+  ctx.fillText(topLine, cx, size - 54);
+  if (bottomLine) {
+    ctx.fillStyle = 'rgba(235, 240, 246, 0.74)';
+    ctx.font = '500 21px "JetBrains Mono", monospace';
+    ctx.fillText(bottomLine, cx, size - 22);
+  }
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -233,11 +235,15 @@ function createBayPadTexture(bayIndex, shipCfg, maxAnisotropy = 8) {
   return tex;
 }
 
+function createBayPadTexture(bayIndex, shipCfg, maxAnisotropy = 8) {
+  return createLabelPadTexture(`BAY 0${bayIndex + 1} // ${shipCfg.callsign}`, shipCfg.name.toUpperCase(), maxAnisotropy);
+}
+
 /**
  * Builds a clean neutral softbox studio PMREM environment map so PBR metallic hulls,
  * clearcoat paint, normal maps, and cockpit canopies read with full clarity.
  */
-function buildStudioEnvironmentMap(renderer) {
+export function buildStudioEnvironmentMap(renderer) {
   const envScene = new THREE.Scene();
 
   const domeGeo = new THREE.SphereGeometry(30, 32, 24);
@@ -288,7 +294,7 @@ function buildStudioEnvironmentMap(renderer) {
 /**
  * Clean Unreal-viewport sky dome (visible backdrop in Ship View).
  */
-function createStudioSkyDome() {
+export function createStudioSkyDome() {
   const geo = new THREE.SphereGeometry(900, 32, 20);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,

@@ -10,11 +10,18 @@ import {
   DEFAULT_SETTINGS,
   parseSettingsFromUrl,
   buildUrlFromSettings,
-  resolveMapIndex
+  resolveMapIndex,
+  resolveDevView
 } from './config/settings.js';
 import { createNebulaSkybox } from './world/skybox.js';
 import { SpaceEnvironment } from './world/environment.js';
 import { ShipShowcaseEnvironment } from './world/shipShowcase.js';
+import {
+  DEV_VISUALIZERS,
+  ObjectsShowcaseEnvironment,
+  PlanetsShowcaseEnvironment,
+  AsteroidsShowcaseEnvironment
+} from './world/devShowcases.js';
 import { DynamicLightingRig } from './world/dynamicLighting.js';
 import { SHIP_ROSTER, buildSpaceship } from './ships/shipBuilder.js';
 import { EngineRibbonTrail } from './ships/exhaustEffects.js';
@@ -142,15 +149,40 @@ composer.addPass(gradePass);
 // ======================== DYNAMIC REAL-TIME LIGHTING & SHADOWS ========================
 const lightingRig = new DynamicLightingRig(scene, renderer, currentSector, isMobile);
 
-// ======================== WORLD, SKYBOX & SHIP SHOWCASE (LAZY) ========================
+// ======================== WORLD, SKYBOX & DEVELOPER VISUALIZERS (LAZY) ========================
 let skybox = null;
 let environment = null;
 let loadedEnvironmentSectorId = null;
 let flightShadersCompiled = false;
-let shipViewShadersCompiled = false;
 const shipShowcase = new ShipShowcaseEnvironment(scene, renderer, isMobile, {
   mergeMeshes: settings.mergeMeshes
 });
+const objectsShowcase = new ObjectsShowcaseEnvironment(scene, renderer, isMobile, {
+  mergeMeshes: settings.mergeMeshes
+});
+const planetsShowcase = new PlanetsShowcaseEnvironment(scene, renderer, isMobile, {
+  bakeShaders: settings.bakeShaders
+});
+const asteroidsShowcase = new AsteroidsShowcaseEnvironment(scene, renderer, isMobile);
+
+const devShowcases = {
+  ships: shipShowcase,
+  objects: objectsShowcase,
+  planets: planetsShowcase,
+  asteroids: asteroidsShowcase
+};
+const devShadersCompiled = {
+  ships: false,
+  objects: false,
+  planets: false,
+  asteroids: false
+};
+let activeDevView = resolveDevView(settings.view);
+let activeDevStepIndex = 0;
+
+function getActiveShowcase() {
+  return devShowcases[activeDevView] || shipShowcase;
+}
 
 function ensureSkybox() {
   if (!skybox) {
@@ -246,7 +278,7 @@ const selectedSectorSubEl = document.getElementById('selected-sector-sub');
 const selectedMapDescEl = document.getElementById('selected-map-desc');
 const menuPlaySummaryEl = document.getElementById('menu-play-summary');
 const launchBtn = document.getElementById('launch-btn');
-const shipViewBtn = document.getElementById('shipview-btn');
+const developerBtn = document.getElementById('developer-btn');
 const menuSettingsBtn = document.getElementById('menu-settings-btn');
 
 const hudCallsignEl = document.getElementById('hud-callsign');
@@ -264,27 +296,41 @@ const btnSector = document.getElementById('btn-sector');
 const btnInvert = document.getElementById('btn-invert');
 const invertLabel = document.getElementById('invert-label');
 const btnTouchToggle = document.getElementById('btn-touch-toggle');
-const btnFlightShipView = document.getElementById('btn-flight-shipview');
+const btnFlightDev = document.getElementById('btn-flight-dev');
 const btnFlightSettings = document.getElementById('btn-flight-settings');
 const btnMute = document.getElementById('btn-mute');
 const iconSoundOn = document.getElementById('icon-sound-on');
 const iconSoundOff = document.getElementById('icon-sound-off');
 const btnHangar = document.getElementById('btn-hangar');
 
-// Ship View HUD refs
+// Developer Visualizer HUD refs
+const svBadgeEl = document.getElementById('sv-badge');
 const svNearestCallsignEl = document.getElementById('sv-nearest-callsign');
 const svNearestNameEl = document.getElementById('sv-nearest-name');
 const svSpeedReadoutEl = document.getElementById('sv-speed-readout');
 const svFocusBarEl = document.getElementById('sv-focus-bar');
+const svControlsHintEl = document.getElementById('sv-controls-hint');
+const svCaptureHintEl = document.getElementById('sv-capture-hint');
+const svBtnDev = document.getElementById('sv-btn-dev');
 const svBtnRotate = document.getElementById('sv-btn-rotate');
 const svRotateLabel = document.getElementById('sv-rotate-label');
 const svBtnLighting = document.getElementById('sv-btn-lighting');
 const svLightingLabel = document.getElementById('sv-lighting-label');
 const svBtnEngines = document.getElementById('sv-btn-engines');
 const svEnginesLabel = document.getElementById('sv-engines-label');
+const svBtnWireframe = document.getElementById('sv-btn-wireframe');
+const svWireframeLabel = document.getElementById('sv-wireframe-label');
 const svBtnSettings = document.getElementById('sv-btn-settings');
 const svBtnFly = document.getElementById('sv-btn-fly');
 const svBtnMenu = document.getElementById('sv-btn-menu');
+
+// Developer Sub-Menu Modal refs
+const developerModal = document.getElementById('developer-modal');
+const devCloseBtn = document.getElementById('dev-close-btn');
+const devDoneBtn = document.getElementById('dev-done-btn');
+const devPerfToggle = document.getElementById('dev-perf-toggle');
+const devVisualizerGrid = document.getElementById('dev-visualizer-grid');
+const devMapGrid = document.getElementById('dev-map-grid');
 
 // Settings Modal refs
 const settingsModal = document.getElementById('settings-modal');
@@ -343,9 +389,11 @@ function applyAccentColor(hex) {
 
 function buildCurrentUrl(options) {
   // A pilot can stop the turntable at a different angle from the original link.
-  const fixedRotation = appMode === 'shipview' && !settings.rotate
-    ? shipShowcase.getRotationAngle()
-    : settings.rotY;
+  const activeSc = getActiveShowcase();
+  const fixedRotation =
+    appMode === 'shipview' && !settings.rotate && activeSc.built
+      ? activeSc.getRotationAngle()
+      : settings.rotY;
   return buildUrlFromSettings(settings, { ...options, fixedRotation });
 }
 
@@ -387,12 +435,15 @@ function syncSectorAtmosphere(sector) {
 function syncVisualPipeline() {
   renderer.shadowMap.enabled = settings.shadows;
   lightingRig.setShadowsEnabled(settings.shadows);
-  shipShowcase.setShadowsEnabled(settings.shadows);
+  for (const sc of Object.values(devShowcases)) {
+    sc.setShadowsEnabled(settings.shadows);
+  }
   bloomPass.enabled = settings.bloom;
 
   if (appMode === 'shipview') {
+    const activeSc = getActiveShowcase();
     const isStudio = settings.lighting === 'studio';
-    shipShowcase.setStudioLightingActive(isStudio);
+    activeSc.setStudioLightingActive(isStudio);
     lightingRig.setActive(!isStudio);
     if (!isStudio) {
       const sb = ensureSkybox();
@@ -403,15 +454,21 @@ function syncVisualPipeline() {
     }
 
     if (isStudio) {
-      if (shipShowcase.studioEnvRT) {
-        scene.environment = shipShowcase.studioEnvRT.texture;
+      if (activeSc.studioEnvRT) {
+        scene.environment = activeSc.studioEnvRT.texture;
         scene.environmentIntensity = 0.85;
       }
-      scene.fog.color.copy(shipShowcase.fogColor);
-      scene.fog.density = shipShowcase.fogDensity;
-      renderer.toneMappingExposure = 1.06;
-      bloomPass.strength = 0.16;
-      bloomPass.threshold = 1.25;
+      scene.fog.color.copy(activeSc.fogColor);
+      scene.fog.density = activeSc.fogDensity;
+      if (activeDevView === 'planets') {
+        renderer.toneMappingExposure = 0.98;
+        bloomPass.strength = 0.36;
+        bloomPass.threshold = 1.08;
+      } else {
+        renderer.toneMappingExposure = 1.06;
+        bloomPass.strength = 0.16;
+        bloomPass.threshold = 1.25;
+      }
       gradePass.enabled = false;
     } else {
       syncSectorAtmosphere(currentSector);
@@ -621,35 +678,61 @@ SHIP_ROSTER.forEach((ship) => {
   shipCardsEl.appendChild(card);
 });
 
-// Populate Ship View Quick-Focus Bar
-function buildShipViewFocusBar() {
+// Populate Developer Visualizer Quick-Focus Bar dynamically per active visualizer
+function getVisualizerPresets(viewId) {
+  if (viewId === 'ships') {
+    return [
+      { id: 'all', key: '0', label: 'Overview' },
+      ...SHIP_ROSTER.map((ship, idx) => ({
+        id: ship.id,
+        key: String(idx + 1),
+        label: ship.callsign
+      }))
+    ];
+  }
+  const sc = devShowcases[viewId];
+  return sc?.focusPresets || [{ id: 'all', key: '0', label: 'Overview' }];
+}
+
+function buildShipViewFocusBar(viewId = activeDevView) {
   svFocusBarEl.innerHTML = '';
+  const presets = getVisualizerPresets(viewId);
 
-  const overviewBtn = document.createElement('button');
-  overviewBtn.type = 'button';
-  overviewBtn.className = 'sv-bay-btn';
-  overviewBtn.dataset.focusId = 'all';
-  overviewBtn.innerHTML = `<span class="sv-key-chip">0</span><span>Overview</span>`;
-  overviewBtn.addEventListener('click', () => {
-    const pose = shipShowcase.getOverviewPose();
-    ghostCamera.flyTo(pose.position, pose.lookAt);
-    updateShipViewBayHighlight('all');
-  });
-  svFocusBarEl.appendChild(overviewBtn);
-
-  SHIP_ROSTER.forEach((ship, idx) => {
+  presets.forEach((preset) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'sv-bay-btn';
-    btn.dataset.focusId = ship.id;
-    btn.innerHTML = `<span class="sv-key-chip">${idx + 1}</span><span>${ship.callsign}</span>`;
+    btn.dataset.focusId = preset.id;
+    btn.innerHTML = `<span class="sv-key-chip">${preset.key}</span><span>${preset.label}</span>`;
     btn.addEventListener('click', () => {
-      focusShipBay(ship.id, true);
+      focusVisualizerPreset(preset.id, true);
     });
     svFocusBarEl.appendChild(btn);
   });
+
+  // Add Prev / Next individual-asset stepping buttons when the arena has more bays than direct preset keys
+  const sc = devShowcases[viewId];
+  if (viewId !== 'ships' && sc && (sc.bays?.length || 0) > presets.length - 1) {
+    const div = document.createElement('span');
+    div.className = 'sv-step-divider';
+    div.setAttribute('aria-hidden', 'true');
+    svFocusBarEl.appendChild(div);
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'sv-bay-btn';
+    prevBtn.innerHTML = `<span class="sv-key-chip">[</span><span>Prev</span>`;
+    prevBtn.addEventListener('click', () => stepVisualizerBay(-1));
+    svFocusBarEl.appendChild(prevBtn);
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'sv-bay-btn';
+    nextBtn.innerHTML = `<span>Next</span><span class="sv-key-chip">]</span>`;
+    nextBtn.addEventListener('click', () => stepVisualizerBay(1));
+    svFocusBarEl.appendChild(nextBtn);
+  }
 }
-buildShipViewFocusBar();
 
 function updateShipViewBayHighlight(focusId) {
   svFocusBarEl.querySelectorAll('.sv-bay-btn').forEach((btn) => {
@@ -667,6 +750,113 @@ function focusShipBay(shipId, glide = true) {
     ghostCamera.setPose(pose.position, pose.lookAt);
   }
   updateShipViewBayHighlight(shipId);
+}
+
+function focusVisualizerPreset(focusId, glide = true) {
+  if (activeDevView === 'ships') {
+    if (focusId === 'all') {
+      const pose = shipShowcase.getOverviewPose();
+      if (glide) ghostCamera.flyTo(pose.position, pose.lookAt);
+      else ghostCamera.setPose(pose.position, pose.lookAt);
+      updateShipViewBayHighlight('all');
+    } else {
+      focusShipBay(focusId, glide);
+    }
+    return;
+  }
+
+  const sc = getActiveShowcase();
+  const pose = focusId === 'all' ? sc.getOverviewPose() : sc.getFocusPose(focusId);
+  if (glide) {
+    ghostCamera.flyTo(pose.position, pose.lookAt);
+  } else {
+    ghostCamera.setPose(pose.position, pose.lookAt);
+  }
+  const bayIdx = sc.bays?.findIndex((b) => b.id === focusId) ?? -1;
+  if (bayIdx >= 0) activeDevStepIndex = bayIdx;
+  updateShipViewBayHighlight(focusId);
+}
+
+function stepVisualizerBay(delta) {
+  const sc = getActiveShowcase();
+  const bays = sc.bays || [];
+  if (bays.length === 0) return;
+  activeDevStepIndex = (activeDevStepIndex + delta + bays.length) % bays.length;
+  const bay = bays[activeDevStepIndex];
+  const pose = activeDevView === 'ships' ? shipShowcase.getShipFocusPose(bay.id) : sc.getFocusPose(bay.id);
+  ghostCamera.flyTo(pose.position, pose.lookAt);
+  updateShipViewBayHighlight(bay.id);
+}
+
+buildShipViewFocusBar('ships');
+
+// ======================== DEVELOPER SUB-MENU MODAL ========================
+function renderDeveloperModalCards() {
+  if (!devVisualizerGrid || !devMapGrid) return;
+
+  devVisualizerGrid.innerHTML = '';
+  DEV_VISUALIZERS.forEach((viz) => {
+    const isActive = appMode === 'shipview' && activeDevView === viz.id;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dev-card' + (isActive ? ' active' : '');
+    btn.dataset.vizId = viz.id;
+    btn.innerHTML = `
+      <span class="dev-card-head">
+        <span class="dev-card-title">${viz.name}</span>
+        <span class="dev-card-badge">${viz.tag}</span>
+      </span>
+      <span class="dev-card-desc">${viz.description}</span>
+    `;
+    btn.addEventListener('click', () => {
+      closeDeveloperModal();
+      enterDevView(viz.id, { syncUrl: true, announce: true });
+    });
+    devVisualizerGrid.appendChild(btn);
+  });
+
+  devMapGrid.innerHTML = '';
+  MAPS.forEach((map, idx) => {
+    const isActive = appMode === 'flight' && currentSector.id === map.id;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dev-card' + (isActive ? ' active' : '');
+    btn.dataset.mapId = map.id;
+    btn.innerHTML = `
+      <span class="dev-card-head">
+        <span class="dev-card-title">
+          <span class="sector-dot" style="background:${map.accent}"></span>
+          <span>${map.name}</span>
+        </span>
+        <span class="dev-card-badge">${map.tag || 'MAP'}</span>
+      </span>
+      <span class="dev-card-desc">${map.subtitle}</span>
+    `;
+    btn.addEventListener('click', async () => {
+      closeDeveloperModal();
+      sound.init();
+      await selectSector(idx, false, { syncUrl: false });
+      await enterFlight({ syncUrl: true, captureMouse: false, announce: true });
+    });
+    devMapGrid.appendChild(btn);
+  });
+
+  if (devPerfToggle) {
+    devPerfToggle.textContent = settings.perf ? 'Perf Overlay: On' : 'Perf Overlay: Off';
+    devPerfToggle.classList.toggle('active', settings.perf);
+  }
+}
+
+function openDeveloperModal() {
+  closeSettingsModal();
+  inputManager.releaseMouseCapture();
+  if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+  renderDeveloperModalCards();
+  developerModal.classList.remove('hidden');
+}
+
+function closeDeveloperModal() {
+  developerModal?.classList.add('hidden');
 }
 
 function updateHangarSelectionUI() {
@@ -749,17 +939,35 @@ function syncHudVisibility() {
 }
 
 function syncShipViewHudControls() {
+  const activeSc = getActiveShowcase();
+  const vizMeta = DEV_VISUALIZERS.find((v) => v.id === activeDevView) || DEV_VISUALIZERS[0];
+  if (svBadgeEl) svBadgeEl.textContent = vizMeta.badge;
+
   svRotateLabel.textContent = settings.rotate ? 'Spin: On' : 'Spin: Off';
   svBtnRotate.classList.toggle('active', settings.rotate);
 
-  svLightingLabel.textContent = settings.lighting === 'studio' ? 'Light: Studio' : 'Light: Gothic';
+  const lightOnLabel = activeDevView === 'planets' ? 'Light: Space' : 'Light: Studio';
+  svLightingLabel.textContent = settings.lighting === 'studio' ? lightOnLabel : 'Light: Gothic';
   svBtnLighting.classList.toggle('active', settings.lighting === 'gothic');
 
+  const showEngines = activeDevView === 'ships';
+  svBtnEngines.classList.toggle('hidden', !showEngines);
+  svBtnFly.classList.toggle('hidden', !showEngines);
   const engText = settings.engines === 'boost' ? 'Boost' : settings.engines === 'off' ? 'Off' : 'Idle';
   svEnginesLabel.textContent = `Engines: ${engText}`;
   svBtnEngines.classList.toggle('active', settings.engines === 'boost');
 
+  const showWire = Boolean(activeSc.supportsWireframe);
+  svBtnWireframe.classList.toggle('hidden', !showWire);
+  const wireOn = Boolean(activeSc.wireframe);
+  svWireframeLabel.textContent = wireOn ? 'Wire: On' : 'Wire: Off';
+  svBtnWireframe.classList.toggle('active', wireOn);
+
   svSpeedReadoutEl.textContent = `${Math.round(settings.ghostSpeed)} m/s`;
+  if (devPerfToggle) {
+    devPerfToggle.textContent = settings.perf ? 'Perf Overlay: On' : 'Perf Overlay: Off';
+    devPerfToggle.classList.toggle('active', settings.perf);
+  }
 }
 
 function applyAllSettings({ syncUrl = false } = {}) {
@@ -932,6 +1140,7 @@ function setCameraNearClip(near) {
 function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
   transitionId++;
   closeSettingsModal();
+  closeDeveloperModal();
   appMode = 'menu';
   settings.mode = 'menu';
 
@@ -939,7 +1148,9 @@ function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
     loadingScreen.hide(0);
   }
 
-  shipShowcase.setVisible(false);
+  for (const sc of Object.values(devShowcases)) {
+    sc.setVisible(false);
+  }
   if (environment) environment.root.visible = false;
   if (skybox) skybox.mesh.visible = false;
   if (activeShip) activeShip.group.visible = false;
@@ -959,6 +1170,7 @@ function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
 async function enterFlight({ syncUrl = true, captureMouse = false, announce = true, fromBoot = false } = {}) {
   const token = ++transitionId;
   closeSettingsModal();
+  closeDeveloperModal();
   if (settings.audio) sound.init();
 
   const shipCfg = getShipConfig(currentShipId);
@@ -1009,7 +1221,9 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
   settings.mode = 'flight';
   mountShip(currentShipId);
 
-  shipShowcase.setVisible(false);
+  for (const sc of Object.values(devShowcases)) {
+    sc.setVisible(false);
+  }
   env.root.visible = true;
   skybox.mesh.visible = true;
   activeShip.group.visible = true;
@@ -1066,25 +1280,33 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
   if (syncUrl) syncUrlFromState();
 }
 
-async function enterShipView({
-  syncUrl = true,
-  focusShipId = null,
-  useInitialUrlOverrides = false,
-  announce = true,
-  fromBoot = false
-} = {}) {
+async function enterDevView(
+  viewId = 'ships',
+  {
+    syncUrl = true,
+    focusId = null,
+    useInitialUrlOverrides = false,
+    announce = true,
+    fromBoot = false
+  } = {}
+) {
+  const resolvedView = resolveDevView(viewId);
+  const showcase = devShowcases[resolvedView] || shipShowcase;
+  const vizMeta = DEV_VISUALIZERS.find((v) => v.id === resolvedView) || DEV_VISUALIZERS[0];
+
   const token = ++transitionId;
   closeSettingsModal();
+  closeDeveloperModal();
 
-  const needsBuild = !shipShowcase.built;
-  const needsCompile = !shipViewShadersCompiled;
+  const needsBuild = !showcase.built;
+  const needsCompile = !devShadersCompiled[resolvedView];
   const showLoader = fromBoot || needsBuild || needsCompile;
 
   if (showLoader) {
     loadingScreen.show({
-      eyebrow: 'TEST ARENA // UNREAL GRID',
-      title: 'LOADING SHIP VIEW',
-      status: 'Preparing prototyping grid & display bays...',
+      eyebrow: `DEVELOPER // ${vizMeta.badge}`,
+      title: `LOADING ${vizMeta.name.toUpperCase()}`,
+      status: 'Preparing test arena & display bays...',
       percent: 14
     });
     await nextPaint();
@@ -1092,44 +1314,52 @@ async function enterShipView({
   }
 
   if (needsBuild) {
-    await shipShowcase.ensureBuiltAsync((pct, msg) => {
+    await showcase.ensureBuiltAsync((pct, msg) => {
       if (token === transitionId) loadingScreen.update(pct, msg);
     }, nextPaint);
     if (token !== transitionId) return;
   }
 
+  activeDevView = resolvedView;
+  activeDevStepIndex = 0;
   appMode = 'shipview';
   settings.mode = 'shipview';
+  settings.view = resolvedView;
 
-  // Hide space world & player flight ship so only the UE-style test arena renders
+  // Hide space world, player flight ship & all other developer visualizers
   if (environment) environment.root.visible = false;
   if (activeShip) activeShip.group.visible = false;
   setTrailsVisible(false);
-
-  shipShowcase.setVisible(true);
-  if (useInitialUrlOverrides && settings.rotY != null) {
-    shipShowcase.setRotationAngle(settings.rotY);
+  for (const [k, sc] of Object.entries(devShowcases)) {
+    sc.setVisible(k === resolvedView);
   }
 
-  setCameraNearClip(0.1);
+  if (useInitialUrlOverrides && settings.rotY != null) {
+    showcase.setRotationAngle(settings.rotY);
+  }
+
+  setCameraNearClip(resolvedView === 'planets' ? 0.25 : 0.1);
   inputManager.setMode('shipview');
   ghostCamera.setActive(true);
+  buildShipViewFocusBar(resolvedView);
   syncVisualPipeline();
 
   // Place ghost camera deterministically
   if (useInitialUrlOverrides && settings.cam) {
     const camPos = new THREE.Vector3(...settings.cam);
     const defaultTarget =
-      urlMeta.shipExplicit && !urlMeta.shipOverviewRequested
+      resolvedView === 'ships' && urlMeta.shipExplicit && !urlMeta.shipOverviewRequested
         ? shipShowcase.getBayByShipId(settings.ship).position.clone()
-        : new THREE.Vector3(0, 4.6, 0);
+        : showcase.getOverviewPose().lookAt.clone();
     const lookTarget = settings.look ? new THREE.Vector3(...settings.look) : defaultTarget;
     ghostCamera.setPose(camPos, lookTarget);
-    updateShipViewBayHighlight(urlMeta.shipExplicit && !urlMeta.shipOverviewRequested ? settings.ship : 'all');
-  } else if (focusShipId && focusShipId !== 'all') {
-    focusShipBay(focusShipId, false);
+    updateShipViewBayHighlight(
+      resolvedView === 'ships' && urlMeta.shipExplicit && !urlMeta.shipOverviewRequested ? settings.ship : 'all'
+    );
+  } else if (focusId && focusId !== 'all') {
+    focusVisualizerPreset(focusId, false);
   } else {
-    const overview = shipShowcase.getOverviewPose();
+    const overview = showcase.getOverviewPose();
     ghostCamera.setPose(overview.position, overview.lookAt);
     updateShipViewBayHighlight('all');
   }
@@ -1138,12 +1368,12 @@ async function enterShipView({
   syncShipViewHudControls();
 
   if (showLoader) {
-    loadingScreen.update(94, 'Compiling studio PBR shaders & shadow maps...');
+    loadingScreen.update(94, 'Compiling visualizer PBR shaders & lighting...');
     await nextPaint();
     if (token !== transitionId) return;
     renderer.compile(scene, camera);
-    shipViewShadersCompiled = true;
-    shipShowcase.update(0.016, {
+    devShadersCompiled[resolvedView] = true;
+    showcase.update(0.016, {
       rotate: false,
       rotSpeed: settings.rotSpeed,
       engines: settings.engines,
@@ -1155,20 +1385,44 @@ async function enterShipView({
   }
 
   if (announce) {
-    showToast('SHIP VIEW // TEST ARENA');
+    showToast(`DEV // ${vizMeta.badge}`);
   }
   if (syncUrl) syncUrlFromState();
 }
 
+async function enterShipView({
+  syncUrl = true,
+  focusShipId = null,
+  useInitialUrlOverrides = false,
+  announce = true,
+  fromBoot = false
+} = {}) {
+  return enterDevView('ships', {
+    syncUrl,
+    focusId: focusShipId,
+    useInitialUrlOverrides,
+    announce,
+    fromBoot
+  });
+}
+
 // ======================== BUTTON & HOTKEY BINDINGS ========================
 launchBtn.addEventListener('click', () => enterFlight({ syncUrl: true, captureMouse: true, announce: true }));
-shipViewBtn.addEventListener('click', () => enterShipView({ syncUrl: true, focusShipId: 'all', announce: true }));
+developerBtn.addEventListener('click', openDeveloperModal);
 menuSettingsBtn.addEventListener('click', openSettingsModal);
 
+devCloseBtn.addEventListener('click', closeDeveloperModal);
+devDoneBtn.addEventListener('click', closeDeveloperModal);
+developerModal.addEventListener('click', (e) => {
+  if (e.target === developerModal) closeDeveloperModal();
+});
+devPerfToggle.addEventListener('click', () => {
+  settings.perf = !settings.perf;
+  applyAllSettings({ syncUrl: true });
+});
+
 btnHangar.addEventListener('click', () => enterMenu({ syncUrl: true }));
-btnFlightShipView.addEventListener('click', () =>
-  enterShipView({ syncUrl: true, focusShipId: currentShipId, announce: true })
-);
+btnFlightDev.addEventListener('click', openDeveloperModal);
 btnFlightSettings.addEventListener('click', openSettingsModal);
 
 btnSector.addEventListener('click', () => {
@@ -1190,7 +1444,8 @@ btnMute.addEventListener('click', () => {
   iconSoundOff.classList.toggle('hidden', !sound.muted);
 });
 
-// Ship View HUD buttons
+// Developer Visualizer HUD buttons
+svBtnDev.addEventListener('click', openDeveloperModal);
 svBtnRotate.addEventListener('click', () => {
   settings.rotate = !settings.rotate;
   applyAllSettings({ syncUrl: true });
@@ -1205,37 +1460,59 @@ svBtnEngines.addEventListener('click', () => {
   settings.engines = next;
   applyAllSettings({ syncUrl: true });
 });
+svBtnWireframe.addEventListener('click', () => {
+  const activeSc = getActiveShowcase();
+  if (!activeSc.supportsWireframe) return;
+  activeSc.setWireframe(!activeSc.wireframe);
+  syncShipViewHudControls();
+});
 svBtnSettings.addEventListener('click', openSettingsModal);
 svBtnFly.addEventListener('click', () => {
   selectShip(activeShowcaseShipId, { syncUrl: false });
   enterFlight({ syncUrl: true, captureMouse: true, announce: true });
 });
 svBtnMenu.addEventListener('click', () => {
-  selectShip(activeShowcaseShipId, { syncUrl: false });
+  if (activeDevView === 'ships') {
+    selectShip(activeShowcaseShipId, { syncUrl: false });
+  }
   enterMenu({ syncUrl: true });
 });
 
-// Global hotkeys (Ship View quick-jumps + Settings Escape)
+// Global hotkeys (Developer Visualizer quick-jumps + Modal Escape)
 window.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
-  if (e.code === 'Escape' && !settingsModal.classList.contains('hidden')) {
-    closeSettingsModal();
-    return;
+  if (e.code === 'Escape') {
+    if (!developerModal.classList.contains('hidden')) {
+      closeDeveloperModal();
+      return;
+    }
+    if (!settingsModal.classList.contains('hidden')) {
+      closeSettingsModal();
+      return;
+    }
   }
 
-  if (appMode === 'shipview' && settingsModal.classList.contains('hidden') && !e.repeat) {
-    if (e.code === 'Digit0') {
-      const pose = shipShowcase.getOverviewPose();
-      ghostCamera.flyTo(pose.position, pose.lookAt);
-      updateShipViewBayHighlight('all');
-    } else if (e.code === 'Digit1' && SHIP_ROSTER[0]) {
-      focusShipBay(SHIP_ROSTER[0].id, true);
-    } else if (e.code === 'Digit2' && SHIP_ROSTER[1]) {
-      focusShipBay(SHIP_ROSTER[1].id, true);
-    } else if (e.code === 'Digit3' && SHIP_ROSTER[2]) {
-      focusShipBay(SHIP_ROSTER[2].id, true);
+  const modalOpen =
+    !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden');
+
+  if (appMode === 'shipview' && !modalOpen && !e.repeat) {
+    const presets = getVisualizerPresets(activeDevView);
+    if (e.code.startsWith('Digit')) {
+      const digit = e.code.slice(5);
+      const match = presets.find((p) => p.key === digit);
+      if (match) focusVisualizerPreset(match.id, true);
+    } else if (e.code === 'BracketLeft') {
+      stepVisualizerBay(-1);
+    } else if (e.code === 'BracketRight') {
+      stepVisualizerBay(1);
+    } else if (e.code === 'KeyF') {
+      const activeSc = getActiveShowcase();
+      if (activeSc.supportsWireframe) {
+        activeSc.setWireframe(!activeSc.wireframe);
+        syncShipViewHudControls();
+      }
     } else if (e.code === 'KeyR') {
       settings.rotate = !settings.rotate;
       applyAllSettings({ syncUrl: true });
@@ -1263,10 +1540,12 @@ async function bootApp() {
   if (settings.mode === 'flight') {
     await enterFlight({ syncUrl: false, captureMouse: false, announce: false, fromBoot: true });
   } else if (settings.mode === 'shipview') {
-    const initialFocus = urlMeta.shipExplicit && !urlMeta.shipOverviewRequested ? settings.ship : 'all';
-    await enterShipView({
+    const viewId = resolveDevView(settings.view);
+    const initialFocus =
+      viewId === 'ships' && urlMeta.shipExplicit && !urlMeta.shipOverviewRequested ? settings.ship : 'all';
+    await enterDevView(viewId, {
       syncUrl: false,
-      focusShipId: initialFocus,
+      focusId: initialFocus,
       useInitialUrlOverrides: true,
       announce: false,
       fromBoot: true
@@ -1297,19 +1576,23 @@ window.addEventListener('resize', onResize);
 const runtimeApi = {
   getState: () => ({
     mode: appMode,
+    view: activeDevView,
     settings: { ...settings },
     sector: currentSector.id,
-    ship: appMode === 'shipview' ? activeShowcaseShipId : currentShipId,
+    ship: appMode === 'shipview' && activeDevView === 'ships' ? activeShowcaseShipId : currentShipId,
     cameraPos: camera.position.toArray().map((n) => Number(n.toFixed(3))),
     url: buildCurrentUrl()
   }),
   enterMenu: () => enterMenu({ syncUrl: true }),
   enterFlight: () => enterFlight({ syncUrl: true, captureMouse: false, announce: false }),
   enterShipView: (focusShipId = 'all') => enterShipView({ syncUrl: true, focusShipId, announce: false }),
+  enterDevView: (viewId = 'ships', focusId = 'all') =>
+    enterDevView(viewId, { syncUrl: true, focusId, announce: false }),
+  openDeveloperModal,
   selectMap: (mapIdOrIdx) => selectSector(resolveMapIndex(mapIdOrIdx), false, { syncUrl: true }),
   selectShip: (shipId) => {
     selectShip(shipId, { syncUrl: true });
-    if (appMode === 'shipview') focusShipBay(shipId, false);
+    if (appMode === 'shipview' && activeDevView === 'ships') focusShipBay(shipId, false);
   }
 };
 
@@ -1324,6 +1607,7 @@ if (import.meta.env.DEV) {
       return environment;
     },
     shipShowcase,
+    devShowcases,
     ghostCamera,
     get skybox() {
       return skybox;
@@ -1364,19 +1648,30 @@ function animate() {
   elapsed += dt;
 
   if (appMode === 'shipview') {
+    const activeSc = getActiveShowcase();
     ghostCamera.update(dt, settings.fov);
-    shipShowcase.update(dt, {
+    if (svCaptureHintEl) {
+      const modalOpen =
+        !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden');
+      svCaptureHintEl.classList.toggle('visible', !isMobile && !ghostCamera.pointerLocked && !modalOpen);
+    }
+    activeSc.update(dt, {
       rotate: settings.rotate,
       rotSpeed: settings.rotSpeed,
       engines: settings.engines,
       cameraPos: camera.position
     });
 
-    const nearest = shipShowcase.getNearestBay(camera.position);
+    const nearest = activeSc.getNearestBay(camera.position);
     if (nearest) {
-      activeShowcaseShipId = nearest.id;
-      svNearestCallsignEl.textContent = nearest.config.callsign;
-      svNearestNameEl.textContent = nearest.config.name;
+      if (activeDevView === 'ships') {
+        activeShowcaseShipId = nearest.id;
+        svNearestCallsignEl.textContent = nearest.config.callsign;
+        svNearestNameEl.textContent = nearest.config.name;
+      } else {
+        svNearestCallsignEl.textContent = nearest.callsign;
+        svNearestNameEl.textContent = nearest.name;
+      }
     }
 
     if (settings.lighting === 'gothic') {

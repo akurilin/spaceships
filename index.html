@@ -99,10 +99,10 @@
               </svg>
             </button>
 
-            <button id="shipview-btn" class="menu-cmd" type="button" title="Inspect all ship models in the test grid arena">
+            <button id="developer-btn" class="menu-cmd" type="button" title="Open Developer Visualizers & Map Launcher">
               <div class="menu-cmd-text">
-                <span class="menu-cmd-label">SHIP VIEW</span>
-                <span class="menu-cmd-sub">Unreal Grid Test Arena · Ghost Camera</span>
+                <span class="menu-cmd-label">DEVELOPER</span>
+                <span class="menu-cmd-sub">Visualizers · Objects · Planets · Maps</span>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
                 <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
@@ -159,7 +159,7 @@
       <footer class="menu-footer">
         <span class="hint-mobile">Touch stick + Boost / Brake / Roll</span>
         <span class="hint-desktop">Flight: Mouse Steer · Wheel Zoom · W/S Throttle · X Stop · A/D Strafe · Q/E Roll · Esc Release</span>
-        <span class="menu-url-tip">Direct URL: ?mode=flight | ?mode=shipview</span>
+        <span class="menu-url-tip">Direct URL: ?mode=flight | ?mode=dev&amp;view=ships|objects|planets|asteroids</span>
       </footer>
     </div>
 
@@ -192,8 +192,8 @@
           <button id="btn-touch-toggle" class="hud-btn desktop-only" type="button" title="Toggle On-Screen Touch Controls">
             <span class="hud-btn-label">Pad</span>
           </button>
-          <button id="btn-flight-shipview" class="hud-btn" type="button" title="Enter Ship View Test Arena">
-            <span class="hud-btn-label">Ship View</span>
+          <button id="btn-flight-dev" class="hud-btn" type="button" title="Open Developer Menu (Visualizers & Maps)">
+            <span class="hud-btn-label">Developer</span>
           </button>
           <button id="btn-flight-settings" class="hud-btn" type="button" title="Open Settings">
             <span class="hud-btn-label">Settings</span>
@@ -251,12 +251,12 @@
       </div>
     </div>
 
-    <!-- SHIP VIEW / MODEL TEST ARENA HUD -->
+    <!-- DEVELOPER VISUALIZER / TEST ARENA HUD -->
     <div id="shipview-hud" class="shipview-hud hidden">
       <div class="hud-top">
         <div class="telemetry-pill shipview-pill">
           <div class="telemetry-row">
-            <span class="sv-badge">SHIP VIEW</span>
+            <span id="sv-badge" class="sv-badge">SHIP VIEW</span>
             <span class="hud-divider">/</span>
             <span id="sv-nearest-callsign" class="hud-callsign">WING-60</span>
           </div>
@@ -268,6 +268,9 @@
         </div>
 
         <div class="hud-actions">
+          <button id="sv-btn-dev" class="hud-btn" type="button" title="Switch Developer Visualizer or Map">
+            <span class="hud-btn-label">Developer</span>
+          </button>
           <button id="sv-btn-rotate" class="hud-btn active" type="button" title="Toggle Y-Axis Rotation (R)">
             <span class="hud-btn-label" id="sv-rotate-label">Spin: On</span>
           </button>
@@ -276,6 +279,9 @@
           </button>
           <button id="sv-btn-engines" class="hud-btn" type="button" title="Cycle Engine Plumes">
             <span class="hud-btn-label" id="sv-engines-label">Engines: Idle</span>
+          </button>
+          <button id="sv-btn-wireframe" class="hud-btn hidden" type="button" title="Toggle Wireframe Overlay (F)">
+            <span class="hud-btn-label" id="sv-wireframe-label">Wire: Off</span>
           </button>
           <button id="sv-btn-settings" class="hud-btn" type="button" title="Open Settings">
             <span class="hud-btn-label">Settings</span>
@@ -289,11 +295,48 @@
         </div>
       </div>
 
+      <div id="sv-capture-hint" class="capture-hint sv-capture-hint" aria-live="polite">Click to free-look · Esc to release</div>
+
       <div class="shipview-bottom">
-        <div class="sv-focus-bar" id="sv-focus-bar" aria-label="Jump to ship bay"></div>
-        <div class="sv-controls-hint">
-          WASD Fly · Q/E Down/Up · Drag Look · MMB Pan · Wheel Zoom · Shift Fast · Alt Slow · 1–3 Jump · 0 Overview · R Spin
+        <div class="sv-focus-bar" id="sv-focus-bar" aria-label="Jump to showcase bay"></div>
+        <div id="sv-controls-hint" class="sv-controls-hint">
+          Click Look (Esc Release) · WASD Fly · Q/E Down/Up · Wheel Zoom · Shift Fast · Alt Slow · 0 Overview · [ / ] Step · R Spin · T Light
         </div>
+      </div>
+    </div>
+
+    <!-- DEVELOPER SUB-MENU MODAL -->
+    <div id="developer-modal" class="settings-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dev-modal-title">
+      <div class="settings-panel dev-panel">
+        <header class="settings-header">
+          <div>
+            <span class="brand-tag">OPEN DEVELOPMENT TOOLS</span>
+            <h2 id="dev-modal-title" class="settings-title">DEVELOPER</h2>
+          </div>
+          <button id="dev-close-btn" class="hud-btn icon-btn" type="button" aria-label="Close Developer Menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </header>
+
+        <div class="settings-body">
+          <div class="settings-section">
+            <h3 class="settings-section-title">Object Visualizers · Test Arenas</h3>
+            <div id="dev-visualizer-grid" class="dev-card-grid"></div>
+          </div>
+
+          <div class="settings-section">
+            <h3 class="settings-section-title">Playable Maps · Direct Flight Launch</h3>
+            <div id="dev-map-grid" class="dev-card-grid"></div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <button id="dev-perf-toggle" class="hud-btn" type="button">Perf Overlay: Off</button>
+          <button id="dev-done-btn" class="launch-btn settings-done-btn" type="button">Close</button>
+        </footer>
       </div>
     </div>
 
