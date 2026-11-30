@@ -1,5 +1,6 @@
 import { MAPS } from './maps.js';
 import { SHIP_ROSTER } from '../ships/shipBuilder.js';
+import { DEFAULT_WARP_DURATION, WARP_MAX_DURATION } from '../flight/warpArrival.js';
 
 /**
  * Canonical app modes:
@@ -68,7 +69,7 @@ export const DEFAULT_SETTINGS = {
   invertY: false,
   sensitivity: 1.0,
   fov: 58,
-  warpDuration: 1.5, // seconds (0 disables warp-in arrival)
+  warpDuration: DEFAULT_WARP_DURATION, // seconds (0 disables warp-in arrival)
   touchControls: 'auto', // 'auto' | 'on' | 'off'
   audio: false,
   // Graphics / HUD
@@ -202,7 +203,7 @@ export function parseSettingsFromUrl(search = window.location.search) {
   settings.invertY = parseBool(get('invertY', 'invertPitch', 'invert'), DEFAULT_SETTINGS.invertY);
   settings.sensitivity = parseNumber(get('sensitivity', 'sens', 'mouseSens'), DEFAULT_SETTINGS.sensitivity, 0.3, 3.0);
   settings.fov = parseNumber(get('fov'), DEFAULT_SETTINGS.fov, 40, 95);
-  settings.warpDuration = parseNumber(get('warpDuration', 'warp'), DEFAULT_SETTINGS.warpDuration, 0, 5.0);
+  settings.warpDuration = parseNumber(get('warpDuration', 'warp'), DEFAULT_SETTINGS.warpDuration, 0, WARP_MAX_DURATION);
 
   const rawTouch = get('touchControls', 'touch', 'pad');
   if (rawTouch != null) {

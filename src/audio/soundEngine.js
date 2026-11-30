@@ -1,3 +1,5 @@
+import { DEFAULT_WARP_DURATION, WARP_MIN_DURATION, WARP_MAX_DURATION } from '../flight/warpArrival.js';
+
 export class SoundEngine {
   constructor({ enabled = true } = {}) {
     // When disabled, init() never creates an AudioContext, so every play/update call no-ops
@@ -137,10 +139,11 @@ export class SoundEngine {
     });
   }
 
-  playWarpArrival(duration = 1.5) {
-    if (!this.started || this.muted || !this.ctx || duration <= 0.02) return;
+  playWarpArrival(duration = DEFAULT_WARP_DURATION) {
+    if (!this.started || this.muted || !this.ctx || duration <= WARP_MIN_DURATION) return;
     const now = this.ctx.currentTime;
-    const dur = Math.max(0.2, Math.min(5.0, duration));
+    // 0.2s floor keeps very short warps audible as a boom rather than a click
+    const dur = Math.max(0.2, Math.min(WARP_MAX_DURATION, duration));
 
     // 1. Deep gravity-well sub-bass warp snap ("THOOM"), scaled to warp duration
     const sub = this.ctx.createOscillator();

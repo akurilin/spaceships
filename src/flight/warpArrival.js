@@ -1,8 +1,36 @@
 import * as THREE from 'three';
 
+// Single source of truth for warp-in tuning. Durations drive *timing*; the peak values below drive
+// *strength* at t = 0. main.js / cameraRig.js / soundEngine.js / settings.js import these instead of
+// copying numbers, so retuning here can't desync the first frame from the rest of the sequence.
 export const DEFAULT_WARP_DURATION = 1.5; // Seconds — all VFX, motion, camera & audio scale from this
+export const WARP_MIN_DURATION = 0.02; // Seconds — at or below this, warp-in is treated as disabled
+export const WARP_MAX_DURATION = 5.0; // Seconds — upper clamp for URL / setter / audio
+
+const WARP_PEAK_SQUASH_XY = 0.14; // Ship narrows by 14% at peak stretch
+const WARP_PEAK_STRETCH_Z = 1.45; // Ship lengthens by 145% at peak stretch
+// Ship scale on the very first frame of the warp (stretch = 1), e.g. (0.86, 0.86, 2.45)
+export const WARP_START_SCALE_XY = 1.0 - WARP_PEAK_SQUASH_XY;
+export const WARP_START_SCALE_Z = 1.0 + WARP_PEAK_STRETCH_Z;
+
+export const WARP_PEAK_FOV_KICK = 34.0; // Degrees of extra FOV at t = 0, easing to 0
+export const WARP_CAMERA_PULLBACK = 6.5; // Extra chase distance at t = 0, scaled by throttleBoost
+
 const WARP_DIST_PER_SEC = 215; // Keeps peak emergence velocity (~860 u/s) consistent across any duration
 const STREAK_COUNT = 128;
+
+// Frame multipliers returned whenever no warp is running
+const IDLE_WARP_STATE = Object.freeze({
+  active: false,
+  progress: 1,
+  extraSpeed: 0,
+  fovKick: 0,
+  fovSettleRate: 4.5,
+  shake: 0,
+  throttleBoost: 0,
+  inputScale: 1.0,
+  skipCollision: false
+});
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -46,7 +74,7 @@ export class WarpArrivalEffect {
   }
 
   setDuration(seconds) {
-    this.duration = THREE.MathUtils.clamp(Number(seconds) || 0, 0, 5.0);
+    this.duration = THREE.MathUtils.clamp(Number(seconds) || 0, 0, WARP_MAX_DURATION);
     this.extraDist = this.duration * WARP_DIST_PER_SEC;
   }
 
@@ -183,7 +211,7 @@ export class WarpArrivalEffect {
     if (duration != null) {
       this.setDuration(duration);
     }
-    if (this.duration <= 0.02) {
+    if (this.duration <= WARP_MIN_DURATION) {
       this.reset();
       return false;
     }
@@ -232,18 +260,8 @@ export class WarpArrivalEffect {
    * flight motion, ship stretch, camera FOV kick & settle rate, HUD speed readout, and thruster overdrive.
    */
   update(dt, flight, shipGroup = null) {
-    if (!this.active || this.duration <= 0.02) {
-      return {
-        active: false,
-        progress: 1,
-        extraSpeed: 0,
-        fovKick: 0,
-        fovSettleRate: 4.5,
-        shake: 0,
-        throttleBoost: 0,
-        inputScale: 1.0,
-        skipCollision: false
-      };
+    if (!this.active || this.duration <= WARP_MIN_DURATION) {
+      return IDLE_WARP_STATE;
     }
 
     this.elapsed += dt;
@@ -261,8 +279,8 @@ export class WarpArrivalEffect {
     // Subtle relativistic longitudinal stretch of the spacecraft snapping back to (1,1,1)
     if (shipGroup) {
       const stretch = Math.pow(inv, 2.2);
-      const xy = 1.0 - stretch * 0.14;
-      const z = 1.0 + stretch * 1.45;
+      const xy = 1.0 - stretch * WARP_PEAK_SQUASH_XY;
+      const z = 1.0 + stretch * WARP_PEAK_STRETCH_Z;
       shipGroup.scale.set(xy, xy, z);
     }
 
@@ -270,24 +288,14 @@ export class WarpArrivalEffect {
 
     if (t >= 1) {
       this.reset(shipGroup);
-      return {
-        active: false,
-        progress: 1,
-        extraSpeed: 0,
-        fovKick: 0,
-        fovSettleRate: 4.5,
-        shake: 0,
-        throttleBoost: 0,
-        inputScale: 1.0,
-        skipCollision: false
-      };
+      return IDLE_WARP_STATE;
     }
 
     return {
       active: true,
       progress: t,
       extraSpeed,
-      fovKick: 34.0 * Math.pow(inv, 1.85),
+      fovKick: WARP_PEAK_FOV_KICK * Math.pow(inv, 1.85),
       fovSettleRate: THREE.MathUtils.clamp(6.4 / this.duration, 3.2, 14.0),
       shake: 0.42 * Math.pow(inv, 1.6),
       throttleBoost: Math.pow(inv, 1.15),

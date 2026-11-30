@@ -27,7 +27,14 @@ import { SHIP_ROSTER, buildSpaceship } from './ships/shipBuilder.js';
 import { EngineRibbonTrail } from './ships/exhaustEffects.js';
 import { FlightController } from './flight/flightController.js';
 import { CameraRig } from './flight/cameraRig.js';
-import { WarpArrivalEffect } from './flight/warpArrival.js';
+import {
+  WarpArrivalEffect,
+  WARP_MIN_DURATION,
+  WARP_START_SCALE_XY,
+  WARP_START_SCALE_Z,
+  WARP_PEAK_FOV_KICK,
+  WARP_CAMERA_PULLBACK
+} from './flight/warpArrival.js';
 import { GhostCameraController } from './flight/ghostCamera.js';
 import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
@@ -272,7 +279,8 @@ function armWarpArrival() {
     activeShip.group.position.copy(flight.position);
     activeShip.group.quaternion.copy(flight.quaternion);
     if (active) {
-      activeShip.group.scale.set(0.86, 0.86, 2.45);
+      // Match the effect's t = 0 stretch so the first rendered frame doesn't pop
+      activeShip.group.scale.set(WARP_START_SCALE_XY, WARP_START_SCALE_XY, WARP_START_SCALE_Z);
     } else {
       activeShip.group.scale.set(1, 1, 1);
     }
@@ -282,7 +290,8 @@ function armWarpArrival() {
       t.trail.reset(_tmpWorldPos);
     }
   }
-  cameraRig.snapToFlight(flight, settings.fov, active ? { warpFovKick: 34, warpPullBack: 6.5 } : {});
+  const warpSnap = active ? { warpFovKick: WARP_PEAK_FOV_KICK, warpPullBack: WARP_CAMERA_PULLBACK } : {};
+  cameraRig.snapToFlight(flight, settings.fov, warpSnap);
   if (environment) environment.update(0.016, flight.position);
   if (skybox) skybox.update(0.016, camera.position);
 }
@@ -1034,7 +1043,7 @@ function applyAllSettings({ syncUrl = false } = {}) {
   warpArrival.setDuration(settings.warpDuration);
   if (setWarpDuration) {
     setWarpDuration.value = String(Number(settings.warpDuration).toFixed(1));
-    valWarpDuration.textContent = settings.warpDuration <= 0.02 ? 'Off' : `${Number(settings.warpDuration).toFixed(1)}s`;
+    valWarpDuration.textContent = settings.warpDuration <= WARP_MIN_DURATION ? 'Off' : `${Number(settings.warpDuration).toFixed(1)}s`;
   }
   setTouch.value = settings.touchControls;
   setAudio.checked = settings.audio;

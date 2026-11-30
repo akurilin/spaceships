@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WARP_CAMERA_PULLBACK } from './warpArrival.js';
 
 // Fraction of the ship's cosmetic turn-bank the chase camera follows
 const CAMERA_BANK_FOLLOW = 0.26;
@@ -136,7 +137,7 @@ export class CameraRig {
       const warpActive = Boolean(warpState && warpState.active);
       const warpFovKick = warpActive ? warpState.fovKick || 0 : 0;
       const warpShake = warpActive ? warpState.shake || 0 : 0;
-      const boostPull = (isBoosting ? 2.8 : 0) + (warpActive ? (warpState.throttleBoost || 0) * 6.5 : 0);
+      const boostPull = (isBoosting ? 2.8 : 0) + (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0);
       const followDist = Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull);
       const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
