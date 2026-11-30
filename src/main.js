@@ -27,6 +27,7 @@ import { SHIP_ROSTER, buildSpaceship } from './ships/shipBuilder.js';
 import { EngineRibbonTrail } from './ships/exhaustEffects.js';
 import { FlightController } from './flight/flightController.js';
 import { CameraRig } from './flight/cameraRig.js';
+import { WarpArrivalEffect } from './flight/warpArrival.js';
 import { GhostCameraController } from './flight/ghostCamera.js';
 import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
@@ -256,10 +257,29 @@ let activeTrails = [];
 
 const flight = new FlightController(SHIP_ROSTER[0].handling);
 const cameraRig = new CameraRig(camera);
+const warpArrival = new WarpArrivalEffect(scene);
 const sound = new SoundEngine({ enabled: settings.audio });
 
 const _tmpWorldPos = new THREE.Vector3();
 const _tmpAftDir = new THREE.Vector3();
+const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
+
+function armWarpArrival() {
+  warpArrival.trigger(flight, currentSector.accent, activeShip?.config?.trailColor);
+  if (activeShip) {
+    activeShip.group.position.copy(flight.position);
+    activeShip.group.quaternion.copy(flight.quaternion);
+    activeShip.group.scale.set(0.86, 0.86, 2.45);
+    activeShip.group.updateMatrixWorld(true);
+    for (const t of activeTrails) {
+      t.anchor.getWorldPosition(_tmpWorldPos);
+      t.trail.reset(_tmpWorldPos);
+    }
+  }
+  cameraRig.snapToFlight(flight, settings.fov, { warpFovKick: 34, warpPullBack: 6.5 });
+  if (environment) environment.update(0.016, flight.position);
+  if (skybox) skybox.update(0.016, camera.position);
+}
 
 let appMode = 'menu'; // 'menu' | 'flight' | 'shipview'
 let activeShowcaseShipId = settings.ship;
@@ -596,20 +616,10 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
     environment.applySector(currentSector);
     loadedEnvironmentSectorId = currentSector.id;
 
-    // Respawn cleanly at the new map's curated orbital vantage point
+    // Respawn cleanly at the new map's curated orbital vantage point with warp-in arrival
     flight.resetPosition(currentSector.spawn);
     activeShip?.shield?.reset();
-    if (activeShip) {
-      activeShip.group.position.copy(flight.position);
-      activeShip.group.quaternion.copy(flight.quaternion);
-      activeShip.group.updateMatrixWorld(true);
-      for (const t of activeTrails) {
-        t.anchor.getWorldPosition(_tmpWorldPos);
-        t.trail.reset(_tmpWorldPos);
-      }
-    }
-    cameraRig.snapToFlight(flight, settings.fov);
-    environment.update(0.016, flight.position);
+    armWarpArrival();
 
     loadingScreen.update(82, 'Updating map atmosphere & lighting probes...');
     await nextPaint();
@@ -620,6 +630,8 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
     if (skybox) skybox.update(0.016, camera.position);
     composer.render();
     await loadingScreen.hide(90);
+    if (token !== transitionId) return;
+    sound.playWarpArrival();
   } else {
     if (skybox) skybox.applySector(currentSector);
     syncVisualPipeline();
@@ -1151,6 +1163,7 @@ function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
   for (const sc of Object.values(devShowcases)) {
     sc.setVisible(false);
   }
+  warpArrival.reset(activeShip?.group);
   if (environment) environment.root.visible = false;
   if (skybox) skybox.mesh.visible = false;
   if (activeShip) activeShip.group.visible = false;
@@ -1234,19 +1247,11 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
   setCameraNearClip(0.25);
   ghostCamera.setActive(false);
   cameraRig.setMode('flight');
-  cameraRig.snapToFlight(flight, settings.fov);
   inputManager.setMode('flight');
   syncVisualPipeline();
 
-  // Reset engine trails & sync environment at launch position
-  activeShip.group.position.copy(flight.position);
-  activeShip.group.quaternion.copy(flight.quaternion);
-  activeShip.group.updateMatrixWorld(true);
-  for (const t of activeTrails) {
-    t.anchor.getWorldPosition(_tmpWorldPos);
-    t.trail.reset(_tmpWorldPos);
-  }
-  env.update(0.016, flight.position);
+  // Arm relativistic warp-in arrival ending cleanly on the sector's spawn vantage
+  armWarpArrival();
 
   if (showLoader) {
     loadingScreen.update(92, 'Compiling WebGL shaders & shadow maps...');
@@ -1254,7 +1259,6 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     if (token !== transitionId) return;
     renderer.compile(scene, camera);
     flightShadersCompiled = true;
-    cameraRig.snapToFlight(flight, settings.fov);
     lightingRig.update(0.016, flight.position, environment);
     if (skybox) skybox.update(0.016, camera.position);
     composer.render();
@@ -1273,6 +1277,7 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     await loadingScreen.hide(110);
     if (token !== transitionId) return;
   }
+  sound.playWarpArrival();
 
   if (announce) {
     showToast(`${activeShip.config.callsign} // ${currentSector.name}`);
@@ -1327,6 +1332,7 @@ async function enterDevView(
   settings.view = resolvedView;
 
   // Hide space world, player flight ship & all other developer visualizers
+  warpArrival.reset(activeShip?.group);
   if (environment) environment.root.visible = false;
   if (activeShip) activeShip.group.visible = false;
   setTrailsVisible(false);
@@ -1680,36 +1686,50 @@ function animate() {
     }
     sound.update(0, false);
   } else {
-    const input = inputManager.getState();
+    const rawInput = inputManager.getState();
+    const warpState = warpArrival.update(dt, flight, activeShip?.group);
+    let flightInput = rawInput;
+    if (warpState.active) {
+      _warpInput.steerX = rawInput.steerX * warpState.inputScale;
+      _warpInput.steerY = rawInput.steerY * warpState.inputScale;
+      _warpInput.throttle = rawInput.throttle * warpState.inputScale;
+      _warpInput.strafe = rawInput.strafe * warpState.inputScale;
+      _warpInput.roll = rawInput.roll * warpState.inputScale;
+      flightInput = _warpInput;
+    }
+
     environment.update(dt, flight.position);
     const activeCollider = activeShip.getActiveCollider();
-    const collisionResolver = activeCollider
-      ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
-      : null;
-    const impact = flight.update(dt, input, collisionResolver);
+    const skipWarpCollision = warpState.active && warpArrival.elapsed < 0.35;
+    const collisionResolver =
+      activeCollider && !skipWarpCollision
+        ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
+        : null;
+    const impact = flight.update(dt, flightInput, collisionResolver);
     if (impact) {
       activeShip.triggerShieldImpact(impact.point, flight.position, flight.quaternion, impact.intensity);
       cameraRig.triggerImpact(impact.intensity, impact.normal);
       sound.playShieldImpact(impact.intensity);
     }
-    cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov);
+    cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov, warpState);
 
     // Update HUD telemetry & subtle dynamic reticle
-    const displayKnots = Math.round(flight.speed * 10);
+    const displayKnots = Math.round((flight.speed + warpState.extraSpeed) * 10);
+    const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost);
     hudSpeedEl.textContent = String(displayKnots);
-    hudThrottleFillEl.style.width = `${Math.round(flight.throttleNorm * 100)}%`;
+    hudThrottleFillEl.style.width = `${Math.round(visualThrottle * 100)}%`;
 
     const aim = inputManager.getMouseAim();
     const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
     const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
-    const rScale = flight.isBoosting ? 1.18 : 1.0;
+    const rScale = flight.isBoosting || warpState.active ? 1.18 : 1.0;
     captureHintEl.classList.toggle('visible', !isMobile && !aim);
     flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
 
     // Sync ship transform, engine plumes, and ribbon contrails
     activeShip.group.position.copy(flight.position);
     activeShip.group.quaternion.copy(flight.quaternion);
-    activeShip.update(dt, flight.throttleNorm);
+    activeShip.update(dt, visualThrottle);
     activeShip.group.updateMatrixWorld(true);
 
     for (const item of activeTrails) {
@@ -1719,7 +1739,7 @@ function animate() {
         _tmpWorldPos,
         _tmpAftDir,
         camera.position,
-        flight.throttleNorm,
+        visualThrottle,
         dt,
         null
       );
@@ -1727,7 +1747,7 @@ function animate() {
 
     lightingRig.update(dt, flight.position, environment);
     if (skybox) skybox.update(dt, camera.position);
-    sound.update(flight.throttleNorm, true);
+    sound.update(visualThrottle, true);
   }
 
   gradePass.uniforms.uTime.value = elapsed;

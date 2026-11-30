@@ -137,6 +137,48 @@ export class SoundEngine {
     });
   }
 
+  playWarpArrival() {
+    if (!this.started || this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Deep gravity-well sub-bass warp snap ("THOOM")
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(140, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.52);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32, now + 0.025);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
+    sub.connect(subGain);
+    subGain.connect(this.master);
+    sub.start(now);
+    sub.stop(now + 0.68);
+
+    // 2. High-to-low Doppler hyperspace plasma deceleration sweep
+    const sweepFilter = this.ctx.createBiquadFilter();
+    sweepFilter.type = 'bandpass';
+    sweepFilter.frequency.setValueAtTime(1600, now);
+    sweepFilter.frequency.exponentialRampToValueAtTime(140, now + 0.58);
+    sweepFilter.Q.value = 2.4;
+    sweepFilter.connect(this.master);
+
+    [520, 780].forEach((startFreq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(startFreq * 0.14, now + 0.6);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(i === 0 ? 0.11 : 0.08, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      osc.connect(gain);
+      gain.connect(sweepFilter);
+      osc.start(now);
+      osc.stop(now + 0.66);
+    });
+  }
+
   playShieldImpact(intensity = 1.0) {
     if (!this.started || this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;

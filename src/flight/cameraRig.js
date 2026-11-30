@@ -54,14 +54,14 @@ export class CameraRig {
   }
 
   /** Immediately snaps the chase camera cleanly behind the ship's current spawn pose. */
-  snapToFlight(flight, baseFov = 58) {
+  snapToFlight(flight, baseFov = 58, { warpFovKick = 0, warpPullBack = 0 } = {}) {
     const aspect = this.camera.aspect || 1.6;
     const portraitFactor = aspect < 1.0 ? THREE.MathUtils.clamp((1.0 - aspect) * 1.45, 0, 0.72) : 0;
 
     this._shipForward.set(0, 0, -1).applyQuaternion(flight.bodyQuaternion);
     this._shipUp.set(0, 1, 0).applyQuaternion(flight.bodyQuaternion);
 
-    const followDist = Math.max(6.5, 15.8 + this.zoomOffset + portraitFactor * 13.0);
+    const followDist = Math.max(6.5, 15.8 + this.zoomOffset + portraitFactor * 13.0 + warpPullBack);
     const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
     this.smoothZoomOffset = this.zoomOffset;
@@ -74,7 +74,7 @@ export class CameraRig {
       .addScaledVector(this._shipForward, 34)
       .addScaledVector(this._shipUp, 1.4);
     this.currentUp.copy(this._shipUp);
-    this.currentFov = baseFov + portraitFactor * 9;
+    this.currentFov = baseFov + portraitFactor * 9 + warpFovKick;
 
     this.camera.position.copy(this.currentPos);
     this.camera.up.copy(this.currentUp);
@@ -93,7 +93,7 @@ export class CameraRig {
     this.zoomOffset = THREE.MathUtils.clamp(this.zoomOffset + step, MIN_ZOOM_OFFSET, MAX_ZOOM_OFFSET);
   }
 
-  update(dt, time, flight, isBoosting = false, baseFov = 58) {
+  update(dt, time, flight, isBoosting = false, baseFov = 58, warpState = null) {
     const aspect = this.camera.aspect || 1.6;
     // Automatically pull back slightly on portrait phones so wide wings never clip!
     const portraitFactor = aspect < 1.0 ? THREE.MathUtils.clamp((1.0 - aspect) * 1.45, 0, 0.72) : 0;
@@ -133,9 +133,12 @@ export class CameraRig {
 
       this.smoothZoomOffset += (this.zoomOffset - this.smoothZoomOffset) * (1 - Math.exp(-9.0 * dt));
 
-      const boostPull = isBoosting ? 2.8 : 0;
+      const warpActive = Boolean(warpState && warpState.active);
+      const warpFovKick = warpActive ? warpState.fovKick || 0 : 0;
+      const warpShake = warpActive ? warpState.shake || 0 : 0;
+      const boostPull = (isBoosting ? 2.8 : 0) + (warpActive ? (warpState.throttleBoost || 0) * 6.5 : 0);
       const followDist = Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull);
-      const followHeight = Math.max(1.8, 4.2 + this.smoothZoomOffset * 0.14 + portraitFactor * 2.2);
+      const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
       // Subtle turn lead offset so the ship shifts slightly opposite the turn direction
       // Driven by the ship's actual turn (with momentum), not raw stick, so the framing
@@ -149,9 +152,9 @@ export class CameraRig {
         .addScaledVector(this._shipUp, followHeight + pitchVertOffset)
         .addScaledVector(this._shipRight, turnSideOffset);
 
-      // Subtle micro-vibration during full afterburner boost
-      if (isBoosting) {
-        const shake = 0.08;
+      // Subtle micro-vibration during full afterburner boost or warp-exit deceleration
+      if (isBoosting || warpShake > 0.01) {
+        const shake = (isBoosting ? 0.08 : 0) + warpShake * 0.55;
         this._desiredPos.x += Math.sin(time * 47.0) * shake;
         this._desiredPos.y += Math.cos(time * 53.0) * shake;
       }
@@ -175,14 +178,14 @@ export class CameraRig {
 
       this._desiredUp.copy(this._shipUp);
 
-      const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9;
-      this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-4.5 * dt));
+      const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9 + warpFovKick;
+      const fovRate = warpActive ? 9.5 : 4.5;
+      this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-fovRate * dt));
     }
 
-    // Follow lag (1/s): a lazier chase camera lets the ship visibly lead the view in turns,
-    // which reads as weight and momentum
-    const posSmooth = this.mode === 'hangar' ? 4.5 : CHASE_POS_SMOOTHING;
-    const lookSmooth = this.mode === 'hangar' ? 5.5 : CHASE_LOOK_SMOOTHING;
+    // Follow lag (1/s): faster catch-up during warp emergence so the ship stays framed while rocketing forward
+    const posSmooth = this.mode === 'hangar' ? 4.5 : warpState?.active ? 11.5 : CHASE_POS_SMOOTHING;
+    const lookSmooth = this.mode === 'hangar' ? 5.5 : warpState?.active ? 12.0 : CHASE_LOOK_SMOOTHING;
     this.currentPos.lerp(this._desiredPos, 1 - Math.exp(-posSmooth * dt));
     this.currentLook.lerp(this._desiredLook, 1 - Math.exp(-lookSmooth * dt));
     this.currentUp.lerp(this._desiredUp, 1 - Math.exp(-CHASE_UP_SMOOTHING * dt)).normalize();
