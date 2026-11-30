@@ -391,36 +391,7 @@ export class ShipShowcaseEnvironment {
     floorMesh.receiveShadow = true;
     this.root.add(floorMesh);
 
-    // 3. Classic UE greybox scale-reference backdrop blocks behind the bays (clear of 360° ship orbit)
-    const blockTex = gridTex.map.clone();
-    blockTex.needsUpdate = true;
-    blockTex.wrapS = THREE.RepeatWrapping;
-    blockTex.wrapT = THREE.RepeatWrapping;
-    blockTex.repeat.set(1, 1);
-
-    const blockMat = new THREE.MeshStandardMaterial({
-      map: blockTex,
-      roughness: 0.82,
-      metalness: 0.08
-    });
-
-    const refBlocks = [
-      { pos: [-48, 5, -28], size: [10, 10, 10] },
-      { pos: [48, 5, -28], size: [10, 10, 10] },
-      { pos: [-56, 2, -16], size: [4, 4, 4] },
-      { pos: [56, 2, -16], size: [4, 4, 4] },
-      { pos: [0, 3, -34], size: [20, 6, 4] }
-    ];
-    for (const b of refBlocks) {
-      const geo = new THREE.BoxGeometry(...b.size);
-      const mesh = new THREE.Mesh(geo, blockMat);
-      mesh.position.set(...b.pos);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.root.add(mesh);
-    }
-
-    // 4. Studio 3-point + hemisphere lighting tailored for accurate model evaluation
+    // 3. Studio 3-point + hemisphere lighting tailored for accurate model evaluation
     this.lightsGroup = new THREE.Group();
     this.root.add(this.lightsGroup);
 
