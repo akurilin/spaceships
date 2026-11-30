@@ -113,16 +113,33 @@ export const MAPS = [
       }
     ],
     layout: {
+      fieldSeed: 101,
       gates: [
-        { pos: [-165, -28, -320], rot: [0.22, 0.34, 0.48], r: 42 },
-        { pos: [-55, 148, -620], rot: [-0.26, -0.38, 1.32], r: 44 }
+        // Solitary distant orbital relay ring silhouetted high on the port horizon
+        { pos: [-225, 132, -540], rot: [0.35, 0.55, 0.42], r: 46 }
       ],
-      derelicts: [
-        { pos: [-365, -95, -540], rot: [0.32, 0.48, -0.58], scale: 1.1 }
+      derelicts: [],
+      heroDebris: [
+        // Shattered geostationary comms & relay constellation drifting off the port flank
+        { id: 'parabolic-relay-dish', pos: [-74, 28, -168], rot: [0.45, 0.72, -0.35], scale: 16, spin: [0.02, 0.03, 0.01] },
+        { id: 'cruciform-vox-spire', pos: [-128, -18, -245], rot: [0.22, -0.35, 0.68], scale: 22, spin: [0.01, -0.025, 0.015] },
+        { id: 'airlock-docking-collar', pos: [-44, -24, -295], rot: [0.62, 0.48, -0.22], scale: 17, spin: [-0.02, 0.02, 0.025] },
+        { id: 'radiator-wing-array', pos: [-162, 54, -335], rot: [-0.28, 0.85, 0.44], scale: 22, spin: [0.015, 0.02, -0.01] },
+        { id: 'fractured-ring-arc', pos: [34, 72, -365], rot: [0.35, -0.52, 0.78], scale: 20, spin: [-0.015, -0.018, 0.012] },
+        { id: 'command-citadel-spire', pos: [-215, -42, -420], rot: [-0.42, 0.35, -0.58], scale: 20, spin: [0.01, 0.015, -0.02] }
       ],
-      asteroidDensity: 0.28,
-      debrisDensity: 0.32,
-      spawnClearRadius: 110
+      heroAsteroids: [],
+      asteroidDensity: 0.12,
+      asteroidScaleMult: 0.52,
+      debrisDensity: 0.34,
+      debrisScaleMult: 0.9,
+      debrisCategoryWeights: {
+        station: 1.0,
+        propulsion: 0.85,
+        battlefield: 0.35,
+        'armada-hull': 0.25
+      },
+      spawnClearRadius: 95
     },
     megaAccent: 0xf0a642,
     megaHullColor: 0x36596b,
@@ -209,21 +226,38 @@ export const MAPS = [
       }
     ],
     layout: {
+      fieldSeed: 202,
+      // Signature sweeping hyper-transit highway — first 54u ring aperture is centered cleanly on spawn line so you glide right through!
       gates: [
-        { pos: [0, 4, -148], rot: [0.22, 0.12, 0.4], r: 42 },
-        { pos: [-78, 28, -325], rot: [-0.38, 0.46, 1.9], r: 44 },
-        { pos: [65, -12, -495], rot: [0.5, -0.38, -0.9], r: 46 },
-        { pos: [175, 42, -265], rot: [0.14, -1.12, 2.6], r: 42 },
-        { pos: [-160, -26, -115], rot: [-0.45, 1.05, -2.2], r: 44 }
+        { pos: [0, 2, -195], rot: [0.04, 0.06, 0.35], r: 54 },
+        { pos: [-98, 32, -390], rot: [-0.22, 0.36, 1.55], r: 48 },
+        { pos: [102, -20, -575], rot: [0.32, -0.34, -0.78], r: 50 },
+        { pos: [205, 52, -270], rot: [0.18, -1.08, 2.55], r: 44 }
       ],
       derelicts: [
-        { pos: [148, 72, -300], rot: [0.42, 0.25, -0.68], scale: 1.15 },
-        { pos: [-188, -35, -365], rot: [-0.35, 0.5, 0.85], scale: 1.05 },
-        { pos: [35, 145, -545], rot: [0.78, -0.3, 0.52], scale: 1.35 }
+        { pos: [245, 128, -480], rot: [0.55, -0.25, -0.72], scale: 1.15 }
       ],
-      asteroidDensity: 1.0,
-      debrisDensity: 1.0,
-      spawnClearRadius: 48
+      heroDebris: [
+        // 6 completely distinct orbital foundry structures flanking the wide ring corridor (zero duplicates!)
+        { id: 'hangar-gantry-arch', pos: [-112, -22, -210], rot: [0.22, 0.65, -0.32], scale: 22, spin: [0.01, -0.015, 0.01] },
+        { id: 'spaceframe-truss-beam', pos: [108, 42, -195], rot: [0.48, -0.42, 0.75], scale: 24, spin: [-0.018, 0.012, 0.015] },
+        { id: 'fuel-silo-cluster', pos: [122, -32, -340], rot: [-0.35, 0.55, 0.42], scale: 18, spin: [0.015, 0.02, -0.012] },
+        { id: 'armored-cargo-coffin', pos: [-126, 48, -375], rot: [0.62, -0.38, -0.45], scale: 18, spin: [-0.02, -0.015, 0.018] },
+        { id: 'airlock-docking-collar', pos: [134, 18, -495], rot: [-0.18, -0.78, 0.28], scale: 22, spin: [0.008, 0.012, -0.008] },
+        { id: 'radiator-wing-array', pos: [-108, -52, -480], rot: [0.42, 0.52, -0.65], scale: 24, spin: [-0.012, 0.016, 0.01] }
+      ],
+      heroAsteroids: [],
+      asteroidDensity: 0.36,
+      asteroidScaleMult: 0.72,
+      debrisDensity: 0.88,
+      debrisScaleMult: 1.0,
+      debrisCategoryWeights: {
+        station: 1.0,
+        battlefield: 0.95,
+        propulsion: 0.75,
+        'armada-hull': 0.45
+      },
+      spawnClearRadius: 68
     },
     megaAccent: 0xff9a2e,
     megaHullColor: 0x3b6370,
@@ -239,7 +273,7 @@ export const MAPS = [
     subtitle: 'Eclipsed Red Corona',
     tag: 'ECLIPSE',
     description:
-      'Weave through scorched slag-stone asteroids and tilted foundry rings silhouetted against an eclipsed crimson star.',
+      'Weave through a treacherous labyrinth of colossal scorched slag-stone monoliths and shattered deep-core mining rigs silhouetted against an eclipsed crimson star.',
     accent: '#ff5d2e',
     spawn: {
       position: [0, 2, 24],
@@ -311,19 +345,40 @@ export const MAPS = [
       }
     ],
     layout: {
-      gates: [
-        { pos: [18, -8, -165], rot: [-0.32, 0.25, 1.15], r: 44 },
-        { pos: [110, 44, -345], rot: [0.46, -0.52, -0.65], r: 46 },
-        { pos: [-55, -24, -475], rot: [-0.18, 0.72, 2.3], r: 42 },
-        { pos: [-165, 58, -240], rot: [0.55, 0.85, -1.8], r: 44 }
+      fieldSeed: 303,
+      // Wide-open scorched canyon flyway framed by colossal flank monoliths & diverse mining-rig wreckage (nothing dead-ahead!)
+      gates: [],
+      derelicts: [],
+      heroAsteroids: [
+        // 3 distinct asteroid variants placed strictly off-axis to sculpt a wide crimson canyon without blocking the flight path
+        { variant: 0, pos: [-128, 22, -195], rot: [0.35, 0.82, 0.24], scale: [44, 58, 36], spin: [0.005, 0.009, 0.004] },
+        { variant: 1, pos: [142, -26, -245], rot: [-0.42, 1.15, -0.32], scale: [54, 40, 48], spin: [-0.007, 0.006, 0.004] },
+        { variant: 2, pos: [-38, 108, -320], rot: [0.68, -0.52, 0.45], scale: [64, 30, 42], spin: [0.004, -0.007, 0.005] },
+        { variant: 1, pos: [-168, -62, -430], rot: [1.22, 0.48, -0.85], scale: [56, 68, 48], spin: [-0.005, -0.008, 0.004] },
+        { variant: 0, pos: [175, 68, -465], rot: [0.18, -1.65, 0.92], scale: [62, 50, 56], spin: [0.004, 0.007, -0.005] }
       ],
-      derelicts: [
-        { pos: [-145, 92, -325], rot: [0.58, -0.35, 0.92], scale: 1.2 },
-        { pos: [185, -52, -410], rot: [-0.48, 0.62, -0.45], scale: 1.3 }
+      heroDebris: [
+        // 8 completely distinct shattered deep-core mining & propulsion structures flanking the open canyon!
+        { id: 'plasma-reactor-core', pos: [-68, -32, -165], rot: [0.42, 0.65, -0.28], scale: 16, spin: [0.02, 0.03, -0.015] },
+        { id: 'ribbed-thruster-bell', pos: [76, 44, -215], rot: [0.85, -0.32, 0.48], scale: 19, spin: [-0.015, 0.022, 0.018] },
+        { id: 'fuel-silo-cluster', pos: [-92, 52, -295], rot: [-0.35, 0.48, 0.62], scale: 18, spin: [0.018, -0.016, 0.02] },
+        { id: 'spaceframe-truss-beam', pos: [88, -42, -325], rot: [0.28, 0.92, -0.55], scale: 26, spin: [-0.012, 0.015, -0.014] },
+        { id: 'radiator-wing-array', pos: [-56, -58, -385], rot: [0.55, -0.68, 0.25], scale: 22, spin: [0.016, 0.018, 0.012] },
+        { id: 'armored-cargo-coffin', pos: [108, 22, -435], rot: [-0.45, 0.35, 0.72], scale: 18, spin: [-0.022, -0.014, 0.016] },
+        { id: 'twin-nacelle-pod', pos: [-112, 14, -470], rot: [0.32, 1.15, -0.44], scale: 20, spin: [0.014, -0.02, 0.01] },
+        { id: 'hangar-gantry-arch', pos: [62, 76, -510], rot: [-0.24, -0.52, 0.36], scale: 26, spin: [0.008, 0.01, -0.008] }
       ],
-      asteroidDensity: 1.0,
-      debrisDensity: 0.85,
-      spawnClearRadius: 48
+      asteroidDensity: 0.82,
+      asteroidScaleMult: 1.32,
+      debrisDensity: 0.52,
+      debrisScaleMult: 0.96,
+      debrisCategoryWeights: {
+        propulsion: 1.0,
+        battlefield: 0.95,
+        station: 0.55,
+        'armada-hull': 0.3
+      },
+      spawnClearRadius: 88
     },
     megaAccent: 0xff4219,
     megaHullColor: 0x455261,
@@ -339,7 +394,7 @@ export const MAPS = [
     subtitle: 'Emerald Salvage Belt',
     tag: 'SALVAGE',
     description:
-      'A ghostly hulk cemetery of colossal spinal vessels and fractured hulls drifting through luminous jade mist.',
+      'A ghostly gothic armada graveyard of severed cathedral-hull ribs, shattered battleship prows, and colossal broken spinal dreadnoughts adrift in luminous jade mist.',
     accent: '#48e0a4',
     spawn: {
       position: [0, 2, 24],
@@ -411,20 +466,37 @@ export const MAPS = [
       }
     ],
     layout: {
-      gates: [
-        { pos: [-42, 16, -185], rot: [0.34, -0.28, -0.75], r: 44 },
-        { pos: [95, -22, -370], rot: [-0.42, 0.55, 1.65], r: 46 },
-        { pos: [-110, 48, -510], rot: [0.25, -0.9, 0.45], r: 42 }
-      ],
+      fieldSeed: 404,
+      // Pure gothic fleet graveyard — zero ring gates! Wide unobstructed flyway through 9 distinct warship relics + 1 hero spinal hulk
+      gates: [],
       derelicts: [
-        { pos: [125, 38, -245], rot: [0.28, 0.6, -0.82], scale: 1.2 },
-        { pos: [-155, -48, -320], rot: [-0.52, 0.3, 1.05], scale: 1.15 },
-        { pos: [20, 128, -460], rot: [0.85, -0.22, 0.4], scale: 1.35 },
-        { pos: [215, -75, -560], rot: [-0.25, -0.75, 0.65], scale: 1.1 }
+        { pos: [-198, -48, -320], rot: [0.68, 0.35, 1.12], scale: 1.22 },
+        { pos: [165, 142, -590], rot: [-0.48, -0.45, -0.78], scale: 1.32 }
       ],
-      asteroidDensity: 0.72,
-      debrisDensity: 1.0,
-      spawnClearRadius: 52
+      heroDebris: [
+        // 9 completely unique gothic capital-ship relics flanking a wide, unobstructed central flyway (zero duplicates!)
+        { id: 'cathedral-rib-arch', pos: [-68, 18, -185], rot: [0.08, 0.32, -0.14], scale: 30, spin: [0.004, 0.006, -0.003] },
+        { id: 'gothic-prow-ram', pos: [-112, 42, -285], rot: [0.28, 0.72, -0.35], scale: 28, spin: [-0.008, 0.012, 0.006] },
+        { id: 'command-citadel-spire', pos: [94, -24, -205], rot: [-0.35, -0.48, 0.42], scale: 23, spin: [0.01, -0.012, 0.008] },
+        { id: 'broadside-gun-casemate', pos: [88, 44, -315], rot: [0.18, -0.95, 0.24], scale: 24, spin: [-0.012, 0.009, -0.01] },
+        { id: 'keel-spine-segment', pos: [-92, -46, -375], rot: [-0.25, 0.58, 0.62], scale: 26, spin: [0.007, 0.01, -0.008] },
+        { id: 'ribbed-thruster-bell', pos: [86, -36, -445], rot: [0.75, 0.35, -0.52], scale: 24, spin: [-0.01, -0.008, 0.012] },
+        { id: 'curved-armor-plate', pos: [-116, 66, -460], rot: [0.42, -0.65, 0.85], scale: 24, spin: [0.012, 0.01, 0.008] },
+        { id: 'sheared-strike-wing', pos: [108, -48, -155], rot: [0.55, 0.42, -0.35], scale: 16, spin: [0.02, -0.018, 0.015] },
+        { id: 'turret-barbette-ring', pos: [-74, -28, -128], rot: [0.48, 0.85, -0.42], scale: 13, spin: [-0.022, 0.02, 0.018] }
+      ],
+      heroAsteroids: [],
+      asteroidDensity: 0.16,
+      asteroidScaleMult: 0.62,
+      debrisDensity: 0.92,
+      debrisScaleMult: 1.24,
+      debrisCategoryWeights: {
+        'armada-hull': 1.0,
+        propulsion: 0.92,
+        battlefield: 0.95,
+        station: 0.32
+      },
+      spawnClearRadius: 68
     },
     megaAccent: 0xeae844,
     megaHullColor: 0x34696b,

@@ -555,16 +555,20 @@ export class SpaceEnvironment {
     this.primaryWorldPlanet = null;
     this.gates = [];
     this.derelicts = [];
+    this.heroSetpieces = []; // Per-map curated colossal debris & asteroid landmarks (sharing persistent BVH geometry!)
     this.asteroidGroups = []; // 3 high-poly organic asteroid variants!
     this.debrisGroups = []; // 20 gothic-industrial human armada & station wreckage variants!
+    this.debrisById = new Map();
     this.cloudSprites = [];
     this.activeAsteroidDensity = 1.0;
     this.activeDebrisDensity = 1.0;
     this.activeCloudDensity = 1.0;
     this.celestialGroup = new THREE.Group();
     this.megaGroup = new THREE.Group();
+    this.heroGroup = new THREE.Group();
     this.root.add(this.celestialGroup);
     this.root.add(this.megaGroup);
+    this.root.add(this.heroGroup);
 
     this._worldSpheres = [];
     this._shipBroadCenter = new THREE.Vector3();
@@ -631,6 +635,30 @@ export class SpaceEnvironment {
       fadeStart: 560,
       fadeEnd: this.asteroidFadeEnd,
       sharedUniforms: this.horizonUniforms
+    });
+
+    // Non-dissolving persistent materials for curated colossal hero setpieces (shared across sectors, re-tinted per map)
+    this.heroAsteroidMat = new THREE.MeshStandardMaterial({
+      color: 0x7c8a8c,
+      map: this.asteroidPBR.map,
+      normalMap: this.asteroidPBR.normalMap,
+      normalScale: new THREE.Vector2(1.9, 1.9),
+      roughnessMap: this.asteroidPBR.roughnessMap,
+      roughness: 0.94,
+      metalness: 0.08
+    });
+
+    this.heroDebrisMat = new THREE.MeshStandardMaterial({
+      color: 0x7a909a,
+      map: this.debrisPBR.map,
+      normalMap: this.debrisPBR.normalMap,
+      normalScale: new THREE.Vector2(1.5, 1.5),
+      roughnessMap: this.debrisPBR.roughnessMap,
+      metalnessMap: this.debrisPBR.metalnessMap,
+      roughness: 0.72,
+      metalness: 0.76,
+      vertexColors: true,
+      side: THREE.DoubleSide
     });
 
     const variantCounts = [140, 140, 140];
@@ -753,7 +781,20 @@ export class SpaceEnvironment {
       }
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       this.root.add(mesh);
-      this.debrisGroups.push({ id: spec.id, name: spec.name, category: spec.category, mesh, colliderData, items });
+      const entry = {
+        id: spec.id,
+        name: spec.name,
+        category: spec.category,
+        scaleRange: spec.scaleRange,
+        stretchVariance: spec.stretchVariance ?? 0.14,
+        activeWeight: 1.0,
+        geometry: spec.geometry,
+        mesh,
+        colliderData,
+        items
+      };
+      this.debrisGroups.push(entry);
+      this.debrisById.set(spec.id, entry);
     }
 
     // 3. Volumetric Layered Colored Space Clouds
@@ -822,10 +863,13 @@ export class SpaceEnvironment {
     }
     this._clearGroup(this.celestialGroup);
     this._clearGroup(this.megaGroup);
+    // heroGroup shares persistent geometries & materials owned by debrisGroups / asteroidGroups — NEVER dispose them!
+    this.heroGroup.clear();
     this.celestials.length = 0;
     this.primaryWorldPlanet = null;
     this.gates.length = 0;
     this.derelicts.length = 0;
+    this.heroSetpieces.length = 0;
 
     const sunDir = new THREE.Vector3(...sector.sky.sunDir).normalize();
 
@@ -986,45 +1030,153 @@ export class SpaceEnvironment {
     // Harmonize rock, wreckage, dust, horizon mist & cloud palettes to active map
     this.asteroidMat.color.setHex(sector.asteroidColor).offsetHSL(0, 0, 0.14);
     this.asteroidFarMat.color.copy(this.asteroidMat.color);
+    this.heroAsteroidMat.color.copy(this.asteroidMat.color);
     this.debrisMat.color.setHex(sector.megaHullColor).offsetHSL(0, 0, 0.22);
+    this.heroDebrisMat.color.copy(this.debrisMat.color);
     this.dustMat.color.setHex(sector.dustColor);
     this.horizonUniforms.uHazeColor.value.setHex(sector.fogColor);
 
+    // Per-map curated colossal hero debris landmarks (reusing shared gothic debris geometries & BVH colliders)
+    const heroDebrisSpecs = Array.isArray(layout.heroDebris) ? layout.heroDebris : [];
+    for (const spec of heroDebrisSpecs) {
+      const src = this.debrisById.get(spec.id);
+      if (!src) continue;
+      const mesh = new THREE.Mesh(src.geometry, this.heroDebrisMat);
+      mesh.name = `heroDebris_${spec.id}`;
+      mesh.position.set(...spec.pos);
+      if (spec.rot) mesh.rotation.set(...spec.rot);
+      if (Array.isArray(spec.scale)) {
+        mesh.scale.set(...spec.scale);
+      } else {
+        mesh.scale.setScalar(spec.scale ?? 18);
+      }
+      this.heroGroup.add(mesh);
+      const maxS = Math.max(mesh.scale.x, mesh.scale.y, mesh.scale.z);
+      this.heroSetpieces.push({
+        kind: 'debris',
+        mesh,
+        colliderData: src.colliderData,
+        broadphaseR: src.colliderData.maxRadius * maxS,
+        spin: spec.spin ? new THREE.Vector3(...spec.spin) : null
+      });
+    }
+
+    // Per-map curated colossal asteroid monoliths (reusing shared LOD0 asteroid geometries & BVH colliders)
+    const heroAsteroidSpecs = Array.isArray(layout.heroAsteroids) ? layout.heroAsteroids : [];
+    for (const spec of heroAsteroidSpecs) {
+      const grp = this.asteroidGroups[(spec.variant ?? 0) % this.asteroidGroups.length];
+      if (!grp) continue;
+      const geo = grp.lodMeshes[0].geometry;
+      const mesh = new THREE.Mesh(geo, this.heroAsteroidMat);
+      mesh.name = `heroAsteroid_${spec.variant ?? 0}`;
+      mesh.position.set(...spec.pos);
+      if (spec.rot) mesh.rotation.set(...spec.rot);
+      if (Array.isArray(spec.scale)) {
+        mesh.scale.set(...spec.scale);
+      } else {
+        mesh.scale.setScalar(spec.scale ?? 42);
+      }
+      this.heroGroup.add(mesh);
+      const maxS = Math.max(mesh.scale.x, mesh.scale.y, mesh.scale.z);
+      this.heroSetpieces.push({
+        kind: 'asteroid',
+        mesh,
+        colliderData: grp.colliderData,
+        broadphaseR: grp.colliderData.maxRadius * maxS,
+        spin: spec.spin ? new THREE.Vector3(...spec.spin) : null
+      });
+    }
+
+    // Deterministically reseed dynamic asteroid, debris & cloud layouts per map so no two sectors share positions!
+    this._layoutDynamicFieldsForSector(sector);
+  }
+
+  _layoutDynamicFieldsForSector(sector) {
+    const layout = sector.layout || {};
+    const seed = layout.fieldSeed ?? (sector.id.length * 997 + 2026);
+    const rng = mulberry32(seed);
+
+    const spawnPos = sector.spawn?.position || [0, 2, 24];
+    const clearR = layout.spawnClearRadius ?? 48;
+    const astScaleMult = layout.asteroidScaleMult ?? 1.0;
+    const debScaleMult = layout.debrisScaleMult ?? 1.0;
+    const catWeights = layout.debrisCategoryWeights || null;
+
+    // 1. Reseed asteroids with per-map scale multiplier and unique spatial distribution
+    for (const grp of this.asteroidGroups) {
+      for (const a of grp.items) {
+        let x = (rng() - 0.5) * this.asteroidSpan * 2;
+        let y = (rng() - 0.5) * this.asteroidSpan * 2;
+        let z = (rng() - 0.5) * this.asteroidSpan * 2;
+
+        const dx = x - spawnPos[0];
+        const dy = y - spawnPos[1];
+        const dz = z - spawnPos[2];
+        // Keep a generous long runway ahead of spawn so players can cruise cleanly before weaving around obstacles
+        if (Math.hypot(dx, dy) < clearR && dz < 80 && dz > -480) {
+          x += (dx >= 0 ? 1 : -1) * (clearR + 58);
+        }
+
+        const radius = (3.2 + Math.pow(rng(), 2.1) * 28.0) * astScaleMult;
+        const sx = radius * (0.82 + rng() * 0.36);
+        const sy = radius * (0.76 + rng() * 0.34);
+        const sz = radius * (0.82 + rng() * 0.36);
+        a.pos.set(x, y, z);
+        a.rot.set(rng() * 6.28, rng() * 6.28, rng() * 6.28);
+        a.quat.setFromEuler(a.rot);
+        a.scale.set(sx, sy, sz);
+        a.broadphaseR = grp.colliderData.maxRadius * Math.max(sx, sy, sz);
+        a.lod = 2;
+      }
+    }
+
+    // 2. Reseed all 20 gothic debris variants with per-map category weighting & scale
+    for (const grp of this.debrisGroups) {
+      grp.activeWeight = catWeights ? THREE.MathUtils.clamp(catWeights[grp.category] ?? 0.6, 0, 1) : 1.0;
+      const [minS, maxS] = grp.scaleRange;
+      const stretchVar = grp.stretchVariance ?? 0.14;
+      for (const d of grp.items) {
+        let x = (rng() - 0.5) * this.debrisSpan * 2;
+        let y = (rng() - 0.5) * this.debrisSpan * 2;
+        let z = (rng() - 0.5) * this.debrisSpan * 2;
+
+        const dx = x - spawnPos[0];
+        const dy = y - spawnPos[1];
+        const dz = z - spawnPos[2];
+        if (Math.hypot(dx, dy) < clearR * 0.85 && dz < 60 && dz > -420) {
+          x += (dx >= 0 ? 1 : -1) * (clearR + 42);
+        }
+
+        const s = (minS + Math.pow(rng(), 1.85) * (maxS - minS)) * debScaleMult;
+        const sx = s * (1 + (rng() - 0.5) * stretchVar * 0.7);
+        const sy = s * (1 + (rng() - 0.5) * stretchVar * 1.4);
+        const sz = s * (1 + (rng() - 0.5) * stretchVar * 0.7);
+        d.pos.set(x, y, z);
+        d.rot.set(rng() * 6.28, rng() * 6.28, rng() * 6.28);
+        d.quat.setFromEuler(d.rot);
+        d.scale.set(sx, sy, sz);
+        d.broadphaseR = grp.colliderData.maxRadius * Math.max(sx, sy, sz);
+      }
+    }
+
+    // 3. Harmonize & reseed volumetric nebula clouds per map
     const cloudPalette = sector.clouds.colors;
     const activeClouds = Math.round(this.cloudSprites.length * this.activeCloudDensity);
     this.cloudSprites.forEach((c, idx) => {
       const visible = idx < activeClouds && sector.clouds.opacity > 0.005;
       c.sprite.visible = visible;
       if (visible) {
+        let x = (rng() - 0.5) * this.cloudSpan * 2;
+        let y = (rng() - 0.5) * this.cloudSpan * 1.25;
+        let z = (rng() - 0.5) * this.cloudSpan * 2;
+        if (Math.hypot(x, y, z) < 95) z -= 145;
+        c.sprite.position.set(x, y, z);
+
         const hex = cloudPalette[c.colorIndex % cloudPalette.length];
         c.sprite.material.color.set(hex);
         c.sprite.material.opacity = c.baseOpacity * (sector.clouds.opacity / 0.34);
       }
     });
-
-    // Clear the map's spawn corridor so the starting vista is clean and unobstructed
-    const spawnPos = sector.spawn?.position || [0, 2, 24];
-    const clearR = layout.spawnClearRadius ?? 48;
-    for (const grp of this.asteroidGroups) {
-      for (const a of grp.items) {
-        const dx = a.pos.x - spawnPos[0];
-        const dy = a.pos.y - spawnPos[1];
-        const dz = a.pos.z - spawnPos[2];
-        if (Math.hypot(dx, dy) < clearR && dz < 60 && dz > -280) {
-          a.pos.x += (dx >= 0 ? 1 : -1) * (clearR + 40);
-        }
-      }
-    }
-    for (const grp of this.debrisGroups) {
-      for (const d of grp.items) {
-        const dx = d.pos.x - spawnPos[0];
-        const dy = d.pos.y - spawnPos[1];
-        const dz = d.pos.z - spawnPos[2];
-        if (Math.hypot(dx, dy) < clearR * 0.75 && dz < 45 && dz > -180) {
-          d.pos.x += (dx >= 0 ? 1 : -1) * (clearR + 24);
-        }
-      }
-    }
   }
 
   applyMap(map) {
@@ -1070,11 +1222,18 @@ export class SpaceEnvironment {
       c.obj.update(dt, c.group.position);
     }
 
-    // 2. Dead ring gates: inert debris tumbling and drifting. Not checkpoints — flying
-    // through one deliberately triggers nothing.
+    // 2. Dead ring gates & curated hero setpieces: inert debris tumbling and drifting.
     for (const gate of this.gates) {
       gate.group.rotateOnWorldAxis(gate.tumbleAxis, gate.tumbleRate * dt);
       gate.group.position.addScaledVector(gate.driftVel, dt);
+    }
+    for (let i = 0; i < this.heroSetpieces.length; i++) {
+      const h = this.heroSetpieces[i];
+      if (h.spin) {
+        h.mesh.rotation.x += h.spin.x * dt;
+        h.mesh.rotation.y += h.spin.y * dt;
+        h.mesh.rotation.z += h.spin.z * dt;
+      }
     }
 
     // Keep horizon dissolve centered spherically on the player's ship
@@ -1156,7 +1315,7 @@ export class SpaceEnvironment {
     const debCullDistSq = (this.debrisFadeEnd + 25) * (this.debrisFadeEnd + 25);
     for (const grp of this.debrisGroups) {
       const { mesh, items } = grp;
-      const activeLimit = Math.floor(items.length * this.activeDebrisDensity);
+      const activeLimit = Math.floor(items.length * this.activeDebrisDensity * (grp.activeWeight ?? 1.0));
       let count = 0;
       for (let i = 0; i < activeLimit; i++) {
         const d = items[i];
@@ -1272,8 +1431,9 @@ export class SpaceEnvironment {
 
     // 2. Torn hull wreckage & structural girders (exact triangle-mesh BVH)
     for (let g = 0; g < this.debrisGroups.length; g++) {
-      const { colliderData, items } = this.debrisGroups[g];
-      const activeLimit = Math.floor(items.length * this.activeDebrisDensity);
+      const grp = this.debrisGroups[g];
+      const { colliderData, items } = grp;
+      const activeLimit = Math.floor(items.length * this.activeDebrisDensity * (grp.activeWeight ?? 1.0));
       for (let i = 0; i < activeLimit; i++) {
         const d = items[i];
         if (d.active === false) continue;
@@ -1286,6 +1446,27 @@ export class SpaceEnvironment {
         if (outContact.penetration > prevPen) {
           outContact.kind = 'debris';
         }
+      }
+    }
+
+    // 2b. Per-map curated colossal hero debris & monolith asteroids (exact triangle-mesh BVH!)
+    for (let i = 0; i < this.heroSetpieces.length; i++) {
+      const h = this.heroSetpieces[i];
+      const maxD = shipBroadR + h.broadphaseR;
+      if (shipBroadCenter.distanceToSquared(h.mesh.position) > maxD * maxD) continue;
+
+      h.mesh.quaternion.setFromEuler(h.mesh.rotation);
+      const prevPen = outContact.penetration;
+      collideSpheresWithMeshInstance(
+        this._worldSpheres,
+        h.mesh.position,
+        h.mesh.quaternion,
+        h.mesh.scale,
+        h.colliderData,
+        outContact
+      );
+      if (outContact.penetration > prevPen) {
+        outContact.kind = h.kind;
       }
     }
 
