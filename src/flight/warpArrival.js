@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-const WARP_DURATION = 0.68; // Crisp ~0.68s hyperspace emergence
-const WARP_EXTRA_DIST = 148; // Total relativistic deceleration distance covered behind spawn
-const STREAK_COUNT = 120;
+export const DEFAULT_WARP_DURATION = 1.5; // Seconds — all VFX, motion, camera & audio scale from this
+const WARP_DIST_PER_SEC = 215; // Keeps peak emergence velocity (~860 u/s) consistent across any duration
+const STREAK_COUNT = 128;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -17,15 +17,16 @@ function mulberry32(seed) {
 
 /**
  * Self-contained 3D Warp-In Arrival VFX & C²-smooth relativistic deceleration controller.
- * Triggers whenever the player enters a map or jumps sectors so arrival feels like
- * punching out of FTL / warp drive straight into the planetary system.
+ * Every visual, trajectory, camera, and timing curve is normalized to `this.duration`, so
+ * changing `duration` automatically stretches or compresses the entire arrival sequence.
  */
 export class WarpArrivalEffect {
-  constructor(scene) {
+  constructor(scene, { duration = DEFAULT_WARP_DURATION } = {}) {
     this.scene = scene;
     this.active = false;
     this.elapsed = 0;
-    this.duration = WARP_DURATION;
+    this.duration = Math.max(0, duration);
+    this.extraDist = this.duration * WARP_DIST_PER_SEC;
 
     this.forward = new THREE.Vector3(0, 0, -1);
     this.originPos = new THREE.Vector3();
@@ -42,6 +43,11 @@ export class WarpArrivalEffect {
 
     this._buildStreaks();
     this._buildApertureRing();
+  }
+
+  setDuration(seconds) {
+    this.duration = THREE.MathUtils.clamp(Number(seconds) || 0, 0, 5.0);
+    this.extraDist = this.duration * WARP_DIST_PER_SEC;
   }
 
   _buildStreaks() {
@@ -102,7 +108,7 @@ export class WarpArrivalEffect {
       this.streaks.push({
         angle,
         radius,
-        zBase: (rng() - 0.5) * 145 - 24,
+        zBase: (rng() - 0.5) * 160 - 24,
         speedMult: 0.75 + rng() * 0.75,
         lenMult: 0.65 + rng() * 0.95,
         widthMult: 0.7 + rng() * 1.1
@@ -112,10 +118,9 @@ export class WarpArrivalEffect {
 
   _buildApertureRing() {
     // Luminous shockwave & radial warp-exit burst anchored behind the ship's emergence point
-    const geo = new THREE.PlaneGeometry(110, 110);
+    const geo = new THREE.PlaneGeometry(130, 130);
     this.apertureMat = new THREE.ShaderMaterial({
       uniforms: {
-        uTime: { value: 0 },
         uProgress: { value: 0 },
         uColorInner: { value: new THREE.Color(0xfff4d8) },
         uColorOuter: { value: new THREE.Color(0x6ad6ff) }
@@ -142,12 +147,12 @@ export class WarpArrivalEffect {
           float ang = atan(p.y, p.x);
           float rays = 0.68 + 0.32 * sin(ang * 14.0 + uProgress * 6.0) * cos(ang * 9.0 - uProgress * 4.0);
 
-          // Expanding shockwave halo
-          float ringR = mix(0.14, 0.88, pow(uProgress, 0.55));
-          float ringWidth = mix(0.16, 0.05, uProgress);
+          // Expanding shockwave halo normalized to progress 0..1
+          float ringR = mix(0.14, 0.90, pow(uProgress, 0.55));
+          float ringWidth = mix(0.16, 0.045, uProgress);
           float ring = exp(-pow((r - ringR) / max(ringWidth, 0.01), 2.0));
 
-          // Collapsing central warp-aperture flash right at t = 0
+          // Collapsing central warp-aperture flash during initial emergence
           float flashFade = pow(max(1.0 - uProgress * 2.1, 0.0), 2.0);
           float core = exp(-r * r * 18.0) * flashFade;
 
@@ -171,13 +176,21 @@ export class WarpArrivalEffect {
 
   /**
    * Starts a fresh warp-in arrival ending smoothly at `flight.position`.
-   * Pulls the ship back along `-forward` by WARP_EXTRA_DIST so its rapid deceleration
-   * delivers it cleanly to the exact curated map spawn vantage!
+   * Pass `duration` (seconds) to override the configured duration; all VFX, deceleration,
+   * camera FOV, and stretch curves adapt proportionally.
    */
-  trigger(flight, accentHex = '#54bcd1', shipAccentHex = null) {
+  trigger(flight, accentHex = '#54bcd1', shipAccentHex = null, { duration = null } = {}) {
+    if (duration != null) {
+      this.setDuration(duration);
+    }
+    if (this.duration <= 0.02) {
+      this.reset();
+      return false;
+    }
+
     this.active = true;
     this.elapsed = 0;
-    this.duration = WARP_DURATION;
+    this.extraDist = this.duration * WARP_DIST_PER_SEC;
 
     flight.getForward(this.forward).normalize();
     this._quat.setFromUnitVectors(this._zAxis, this.forward);
@@ -193,15 +206,16 @@ export class WarpArrivalEffect {
     this.apertureMat.uniforms.uColorOuter.value.copy(this.accentColor);
 
     // Place emergence shockwave behind the final spawn point
-    this.originPos.copy(flight.position).addScaledVector(this.forward, -WARP_EXTRA_DIST * 0.85);
+    this.originPos.copy(flight.position).addScaledVector(this.forward, -this.extraDist * 0.85);
     this.apertureMesh.position.copy(this.originPos);
     this.apertureMesh.quaternion.copy(this._quat);
 
     // Pull ship back behind spawn so deceleration lands it right on the map's spawn vantage
-    flight.position.addScaledVector(this.forward, -WARP_EXTRA_DIST);
+    flight.position.addScaledVector(this.forward, -this.extraDist);
 
     this.root.visible = true;
     this._updateVisuals(0, flight.position);
+    return true;
   }
 
   reset(shipGroup = null) {
@@ -214,18 +228,21 @@ export class WarpArrivalEffect {
   }
 
   /**
-   * Advances the warp-in sequence by `dt`, returning current frame multipliers for
-   * flight motion, ship stretch, camera FOV kick, HUD speed readout, and thruster overdrive.
+   * Advances the warp-in sequence by `dt`, returning normalized frame multipliers for
+   * flight motion, ship stretch, camera FOV kick & settle rate, HUD speed readout, and thruster overdrive.
    */
   update(dt, flight, shipGroup = null) {
-    if (!this.active) {
+    if (!this.active || this.duration <= 0.02) {
       return {
         active: false,
+        progress: 1,
         extraSpeed: 0,
         fovKick: 0,
+        fovSettleRate: 4.5,
         shake: 0,
         throttleBoost: 0,
-        inputScale: 1.0
+        inputScale: 1.0,
+        skipCollision: false
       };
     }
 
@@ -233,8 +250,8 @@ export class WarpArrivalEffect {
     const t = Math.min(1, this.elapsed / this.duration);
     const inv = 1 - t;
 
-    // C²-continuous cubic deceleration velocity: integral over [0, D] equals WARP_EXTRA_DIST exactly!
-    const vPeak = (4.0 * WARP_EXTRA_DIST) / this.duration;
+    // C²-continuous cubic deceleration velocity: integral over [0, duration] equals this.extraDist exactly!
+    const vPeak = (4.0 * this.extraDist) / this.duration;
     const extraSpeed = vPeak * inv * inv * inv;
 
     if (flight && extraSpeed > 0.01) {
@@ -243,7 +260,7 @@ export class WarpArrivalEffect {
 
     // Subtle relativistic longitudinal stretch of the spacecraft snapping back to (1,1,1)
     if (shipGroup) {
-      const stretch = Math.pow(inv, 2.4);
+      const stretch = Math.pow(inv, 2.2);
       const xy = 1.0 - stretch * 0.14;
       const z = 1.0 + stretch * 1.45;
       shipGroup.scale.set(xy, xy, z);
@@ -255,22 +272,28 @@ export class WarpArrivalEffect {
       this.reset(shipGroup);
       return {
         active: false,
+        progress: 1,
         extraSpeed: 0,
         fovKick: 0,
+        fovSettleRate: 4.5,
         shake: 0,
         throttleBoost: 0,
-        inputScale: 1.0
+        inputScale: 1.0,
+        skipCollision: false
       };
     }
 
     return {
       active: true,
+      progress: t,
       extraSpeed,
-      fovKick: 34.0 * Math.pow(inv, 1.9),
+      fovKick: 34.0 * Math.pow(inv, 1.85),
+      fovSettleRate: THREE.MathUtils.clamp(6.4 / this.duration, 3.2, 14.0),
       shake: 0.42 * Math.pow(inv, 1.6),
       throttleBoost: Math.pow(inv, 1.15),
-      // Gently blend player steering in after the initial snap so emergence stays dramatic & centered
-      inputScale: THREE.MathUtils.smoothstep(t, 0.25, 0.72)
+      // Gently blend player steering in over the middle of the warp so emergence stays dramatic & centered
+      inputScale: THREE.MathUtils.smoothstep(t, 0.28, 0.76),
+      skipCollision: t < 0.55
     };
   }
 
@@ -281,16 +304,17 @@ export class WarpArrivalEffect {
     this.streakGroup.position.copy(shipPos);
     this.streakGroup.quaternion.copy(this._quat);
 
-    // Streaks start long & brilliant, then contract rapidly back to pinpoint light as we drop to sublight
-    const streakLenScale = 4.0 + Math.pow(inv, 1.6) * 56.0;
-    const rushShift = t * 145.0;
-    this.streakMat.uniforms.uOpacity.value = Math.pow(inv, 1.15) * 0.92;
+    // Streaks stay fast and wrap seamlessly over any duration, contracting into pinpoint light as t -> 1
+    const streakLenScale = 4.0 + Math.pow(inv, 1.55) * 62.0;
+    const rushShift = this.elapsed * 225.0;
+    const span = 160.0;
+    this.streakMat.uniforms.uOpacity.value = Math.pow(inv, 1.1) * 0.92;
 
     for (let i = 0; i < STREAK_COUNT; i++) {
       const s = this.streaks[i];
-      // Push streaks backward past the camera (+Z in local frame since forward is -Z)
-      let z = s.zBase + rushShift * s.speedMult;
-      if (z > 65) z -= 145;
+      // Wrap continuously backward past the camera (+Z in local frame since forward is -Z)
+      const rawZ = s.zBase + rushShift * s.speedMult;
+      const z = ((((rawZ + 95) % span) + span) % span) - 95;
 
       const x = Math.cos(s.angle) * s.radius;
       const y = Math.sin(s.angle) * s.radius;

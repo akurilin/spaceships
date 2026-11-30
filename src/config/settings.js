@@ -68,6 +68,7 @@ export const DEFAULT_SETTINGS = {
   invertY: false,
   sensitivity: 1.0,
   fov: 58,
+  warpDuration: 1.5, // seconds (0 disables warp-in arrival)
   touchControls: 'auto', // 'auto' | 'on' | 'off'
   audio: false,
   // Graphics / HUD
@@ -201,6 +202,7 @@ export function parseSettingsFromUrl(search = window.location.search) {
   settings.invertY = parseBool(get('invertY', 'invertPitch', 'invert'), DEFAULT_SETTINGS.invertY);
   settings.sensitivity = parseNumber(get('sensitivity', 'sens', 'mouseSens'), DEFAULT_SETTINGS.sensitivity, 0.3, 3.0);
   settings.fov = parseNumber(get('fov'), DEFAULT_SETTINGS.fov, 40, 95);
+  settings.warpDuration = parseNumber(get('warpDuration', 'warp'), DEFAULT_SETTINGS.warpDuration, 0, 5.0);
 
   const rawTouch = get('touchControls', 'touch', 'pad');
   if (rawTouch != null) {
@@ -303,6 +305,9 @@ export function buildUrlFromSettings(settings, { includeCamera = null, includeLo
     params.set('sensitivity', Number(settings.sensitivity).toFixed(2).replace(/\.?0+$/, ''));
   }
   if (Math.round(settings.fov) !== DEFAULT_SETTINGS.fov) params.set('fov', String(Math.round(settings.fov)));
+  if (Math.abs(settings.warpDuration - DEFAULT_SETTINGS.warpDuration) > 0.01) {
+    params.set('warp', Number(settings.warpDuration).toFixed(2).replace(/\.?0+$/, ''));
+  }
   if (settings.touchControls !== DEFAULT_SETTINGS.touchControls) params.set('pad', settings.touchControls);
   if (settings.audio !== DEFAULT_SETTINGS.audio) params.set('audio', settings.audio ? '1' : '0');
   if (settings.bloom !== DEFAULT_SETTINGS.bloom) params.set('bloom', settings.bloom ? '1' : '0');

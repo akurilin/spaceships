@@ -257,7 +257,7 @@ let activeTrails = [];
 
 const flight = new FlightController(SHIP_ROSTER[0].handling);
 const cameraRig = new CameraRig(camera);
-const warpArrival = new WarpArrivalEffect(scene);
+const warpArrival = new WarpArrivalEffect(scene, { duration: settings.warpDuration });
 const sound = new SoundEngine({ enabled: settings.audio });
 
 const _tmpWorldPos = new THREE.Vector3();
@@ -265,18 +265,24 @@ const _tmpAftDir = new THREE.Vector3();
 const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
 
 function armWarpArrival() {
-  warpArrival.trigger(flight, currentSector.accent, activeShip?.config?.trailColor);
+  const active = warpArrival.trigger(flight, currentSector.accent, activeShip?.config?.trailColor, {
+    duration: settings.warpDuration
+  });
   if (activeShip) {
     activeShip.group.position.copy(flight.position);
     activeShip.group.quaternion.copy(flight.quaternion);
-    activeShip.group.scale.set(0.86, 0.86, 2.45);
+    if (active) {
+      activeShip.group.scale.set(0.86, 0.86, 2.45);
+    } else {
+      activeShip.group.scale.set(1, 1, 1);
+    }
     activeShip.group.updateMatrixWorld(true);
     for (const t of activeTrails) {
       t.anchor.getWorldPosition(_tmpWorldPos);
       t.trail.reset(_tmpWorldPos);
     }
   }
-  cameraRig.snapToFlight(flight, settings.fov, { warpFovKick: 34, warpPullBack: 6.5 });
+  cameraRig.snapToFlight(flight, settings.fov, active ? { warpFovKick: 34, warpPullBack: 6.5 } : {});
   if (environment) environment.update(0.016, flight.position);
   if (skybox) skybox.update(0.016, camera.position);
 }
@@ -365,6 +371,8 @@ const setSensitivity = document.getElementById('set-sensitivity');
 const valSensitivity = document.getElementById('val-sensitivity');
 const setFov = document.getElementById('set-fov');
 const valFov = document.getElementById('val-fov');
+const setWarpDuration = document.getElementById('set-warp-duration');
+const valWarpDuration = document.getElementById('val-warp-duration');
 const setTouch = document.getElementById('set-touch');
 const setAudio = document.getElementById('set-audio');
 const setBloom = document.getElementById('set-bloom');
@@ -631,7 +639,7 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
     composer.render();
     await loadingScreen.hide(90);
     if (token !== transitionId) return;
-    sound.playWarpArrival();
+    sound.playWarpArrival(settings.warpDuration);
   } else {
     if (skybox) skybox.applySector(currentSector);
     syncVisualPipeline();
@@ -1023,6 +1031,11 @@ function applyAllSettings({ syncUrl = false } = {}) {
   valSensitivity.textContent = `${Number(settings.sensitivity).toFixed(2)}x`;
   setFov.value = String(Math.round(settings.fov));
   valFov.textContent = `${Math.round(settings.fov)}°`;
+  warpArrival.setDuration(settings.warpDuration);
+  if (setWarpDuration) {
+    setWarpDuration.value = String(Number(settings.warpDuration).toFixed(1));
+    valWarpDuration.textContent = settings.warpDuration <= 0.02 ? 'Off' : `${Number(settings.warpDuration).toFixed(1)}s`;
+  }
   setTouch.value = settings.touchControls;
   setAudio.checked = settings.audio;
   setBloom.checked = settings.bloom;
@@ -1063,6 +1076,10 @@ setSensitivity.addEventListener('input', () => {
 });
 setFov.addEventListener('input', () => {
   settings.fov = Number(setFov.value);
+  applyAllSettings({ syncUrl: true });
+});
+setWarpDuration?.addEventListener('input', () => {
+  settings.warpDuration = Number(setWarpDuration.value);
   applyAllSettings({ syncUrl: true });
 });
 setTouch.addEventListener('change', () => {
@@ -1277,7 +1294,7 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     await loadingScreen.hide(110);
     if (token !== transitionId) return;
   }
-  sound.playWarpArrival();
+  sound.playWarpArrival(settings.warpDuration);
 
   if (announce) {
     showToast(`${activeShip.config.callsign} // ${currentSector.name}`);
@@ -1621,6 +1638,7 @@ if (import.meta.env.DEV) {
     lightingRig,
     flight,
     cameraRig,
+    warpArrival,
     perf,
     getShip: () => activeShip,
     getTrails: () => activeTrails,
@@ -1700,9 +1718,8 @@ function animate() {
 
     environment.update(dt, flight.position);
     const activeCollider = activeShip.getActiveCollider();
-    const skipWarpCollision = warpState.active && warpArrival.elapsed < 0.35;
     const collisionResolver =
-      activeCollider && !skipWarpCollision
+      activeCollider && !warpState.skipCollision
         ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
         : null;
     const impact = flight.update(dt, flightInput, collisionResolver);

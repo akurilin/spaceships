@@ -137,29 +137,30 @@ export class SoundEngine {
     });
   }
 
-  playWarpArrival() {
-    if (!this.started || this.muted || !this.ctx) return;
+  playWarpArrival(duration = 1.5) {
+    if (!this.started || this.muted || !this.ctx || duration <= 0.02) return;
     const now = this.ctx.currentTime;
+    const dur = Math.max(0.2, Math.min(5.0, duration));
 
-    // 1. Deep gravity-well sub-bass warp snap ("THOOM")
+    // 1. Deep gravity-well sub-bass warp snap ("THOOM"), scaled to warp duration
     const sub = this.ctx.createOscillator();
     const subGain = this.ctx.createGain();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(140, now);
-    sub.frequency.exponentialRampToValueAtTime(34, now + 0.52);
+    sub.frequency.exponentialRampToValueAtTime(34, now + dur * 0.78);
     subGain.gain.setValueAtTime(0.001, now);
-    subGain.gain.linearRampToValueAtTime(0.32, now + 0.025);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
+    subGain.gain.linearRampToValueAtTime(0.32, now + Math.min(0.05, dur * 0.04));
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.96);
     sub.connect(subGain);
     subGain.connect(this.master);
     sub.start(now);
-    sub.stop(now + 0.68);
+    sub.stop(now + dur + 0.04);
 
-    // 2. High-to-low Doppler hyperspace plasma deceleration sweep
+    // 2. High-to-low Doppler hyperspace plasma deceleration sweep scaled to duration
     const sweepFilter = this.ctx.createBiquadFilter();
     sweepFilter.type = 'bandpass';
     sweepFilter.frequency.setValueAtTime(1600, now);
-    sweepFilter.frequency.exponentialRampToValueAtTime(140, now + 0.58);
+    sweepFilter.frequency.exponentialRampToValueAtTime(140, now + dur * 0.88);
     sweepFilter.Q.value = 2.4;
     sweepFilter.connect(this.master);
 
@@ -168,14 +169,14 @@ export class SoundEngine {
       const gain = this.ctx.createGain();
       osc.type = i === 0 ? 'sawtooth' : 'triangle';
       osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(startFreq * 0.14, now + 0.6);
+      osc.frequency.exponentialRampToValueAtTime(startFreq * 0.14, now + dur * 0.9);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(i === 0 ? 0.11 : 0.08, now + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      gain.gain.linearRampToValueAtTime(i === 0 ? 0.11 : 0.08, now + Math.min(0.06, dur * 0.05));
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.95);
       osc.connect(gain);
       gain.connect(sweepFilter);
       osc.start(now);
-      osc.stop(now + 0.66);
+      osc.stop(now + dur + 0.04);
     });
   }
 

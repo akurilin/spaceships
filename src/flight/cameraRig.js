@@ -179,7 +179,7 @@ export class CameraRig {
       this._desiredUp.copy(this._shipUp);
 
       const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9 + warpFovKick;
-      const fovRate = warpActive ? 9.5 : 4.5;
+      const fovRate = warpActive ? (warpState.fovSettleRate ?? 6.0) : 4.5;
       this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-fovRate * dt));
     }
 
