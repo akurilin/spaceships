@@ -27,7 +27,6 @@ export const SHIP_ROSTER = [
     handling: {
       cruiseSpeed: 42,
       boostSpeed: 92,
-      brakeSpeed: 16,
       pitchRate: 1.58,
       yawRate: 1.52,
       maxBank: 1.02,
@@ -46,7 +45,6 @@ export const SHIP_ROSTER = [
     handling: {
       cruiseSpeed: 48,
       boostSpeed: 108,
-      brakeSpeed: 19,
       pitchRate: 1.78,
       yawRate: 1.72,
       maxBank: 1.18,
@@ -65,7 +63,6 @@ export const SHIP_ROSTER = [
     handling: {
       cruiseSpeed: 45,
       boostSpeed: 98,
-      brakeSpeed: 15,
       pitchRate: 1.72,
       yawRate: 1.66,
       maxBank: 1.12,
@@ -75,6 +72,8 @@ export const SHIP_ROSTER = [
 ];
 
 const PAINT_CLEARCOAT = 0.35;
+// Throttle at which engines count as fully lit (matches engineLit() in exhaustEffects.js)
+const ENGINE_LIT_THROTTLE = 0.12;
 const PAINT_CLEARCOAT_ROUGHNESS = 0.32;
 
 function makeShipMaterials(palette) {
@@ -1001,7 +1000,9 @@ export function buildSpaceship(shipId) {
     if (built.engineLight) {
       // Dynamic afterburner bounce light illuminating rear petals, tail fins & trailing edges
       const flicker = 0.94 + 0.06 * Math.sin(performance.now() * 0.032);
-      built.engineLight.intensity = (2.6 + throttle * 6.8) * flicker;
+      // Idle (throttle cut) leaves only a faint residual glow on the tail
+      const lit = THREE.MathUtils.smoothstep(throttle, 0, ENGINE_LIT_THROTTLE);
+      built.engineLight.intensity = (2.6 + throttle * 6.8) * flicker * THREE.MathUtils.lerp(0.2, 1, lit);
     }
     if (built.reactors) {
       built.reactors.forEach((r, idx) => {

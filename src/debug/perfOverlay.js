@@ -54,7 +54,8 @@ class GpuTimer {
   }
 
   begin() {
-    if (!this.ext || this.active) return;
+    // `suspended` lets the frame profiler run its own (non-nestable) timer queries
+    if (!this.ext || this.active || this.suspended) return;
     const q = this.gl.createQuery();
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q);
     this.active = q;
@@ -83,9 +84,10 @@ class GpuTimer {
 }
 
 export class PerfOverlay {
-  constructor({ renderer, scene, container = document.body }) {
+  constructor({ renderer, scene, container = document.body, initialVisible = null }) {
     this.renderer = renderer;
     this.scene = scene;
+    this._initialVisible = initialVisible;
 
     // EffectComposer renders several passes per frame; with autoReset each pass would wipe
     // the previous one's counts. Reset once per frame instead so stats cover the whole frame.
@@ -128,13 +130,17 @@ export class PerfOverlay {
     this.graph = el.querySelector('.perf-graph');
     this.g = this.graph.getContext('2d');
 
-    let visible = true;
-    try {
-      visible = localStorage.getItem(STORAGE_KEY) !== '0';
-    } catch {
-      /* storage blocked: default to visible */
+    let visible = false;
+    if (typeof this._initialVisible === 'boolean') {
+      visible = this._initialVisible;
+    } else {
+      try {
+        visible = localStorage.getItem(STORAGE_KEY) === '1';
+      } catch {
+        visible = false;
+      }
     }
-    this.setVisible(visible);
+    this.setVisible(visible, false);
   }
 
   _bindToggle() {
@@ -143,13 +149,15 @@ export class PerfOverlay {
     });
   }
 
-  setVisible(v) {
+  setVisible(v, persist = true) {
     this.visible = v;
     this.el.classList.toggle('hidden', !v);
-    try {
-      localStorage.setItem(STORAGE_KEY, v ? '1' : '0');
-    } catch {
-      /* ignore */
+    if (persist) {
+      try {
+        localStorage.setItem(STORAGE_KEY, v ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
     }
   }
 

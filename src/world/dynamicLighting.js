@@ -146,8 +146,26 @@ export class DynamicLightingRig {
       this.envRT.dispose();
     }
     this.envRT = buildSectorEnvironmentMap(this.renderer, sector);
-    this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.36;
+    if (this.active !== false) {
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = 0.36;
+    }
+  }
+
+  setActive(active) {
+    this.active = active;
+    this.sunLight.visible = active;
+    this.hemiLight.visible = active;
+    this.nebulaBounceLight.visible = active;
+    this.stationFlybyLight.visible = active;
+    if (active && this.envRT) {
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = 0.36;
+    }
+  }
+
+  setShadowsEnabled(enabled) {
+    this.sunLight.castShadow = enabled;
   }
 
   /**

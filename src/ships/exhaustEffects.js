@@ -37,6 +37,11 @@ const NOISE_GLSL = /* glsl */ `
       mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y),
       f.z);
   }
+  // 0 with the throttle cut (engines idle), 1 once there's meaningful thrust.
+  // Gas layers multiply by this so a stopped ship shows only residual nozzle heat.
+  float engineLit(float throttle) {
+    return smoothstep(0.0, 0.12, throttle);
+  }
   float fbm(vec3 p) {
     float v = 0.0;
     float a = 0.5;
@@ -82,6 +87,8 @@ function createNozzleFace(radius, uniforms) {
         float energy = (0.55 + 0.75 * n) * rings * vanes * (0.75 + uThrottle * 0.6);
         // Darken the rim so the face sits recessed inside the cowling
         energy *= smoothstep(1.0, 0.82, r);
+        // Idle: dull residual heat in the nozzle instead of a roaring core
+        energy *= mix(0.22, 1.0, engineLit(uThrottle));
         gl_FragColor = vec4(col * energy * 2.2, 1.0);
       }
     `,
@@ -126,7 +133,7 @@ function createJetCore(radius, uniforms) {
         float thick = pow(vViewDot, 1.6);
         float fade = pow(1.0 - along, 1.8);
         vec3 col = mix(uOuterColor, uCoreColor, (1.0 - along) * 0.85);
-        float a = thick * fade * (0.45 + 0.8 * n) * (0.5 + uThrottle * 0.8);
+        float a = thick * fade * (0.45 + 0.8 * n) * (0.5 + uThrottle * 0.8) * engineLit(uThrottle);
         gl_FragColor = vec4(col * 1.6, clamp(a, 0.0, 1.0));
       }
     `,
@@ -230,7 +237,7 @@ function createPuffStream(radius, length, uniforms) {
 
         float fadeIn = smoothstep(0.0, 0.06, vAge);
         float fadeOut = pow(1.0 - vAge, 1.7);
-        float a = density * fadeIn * fadeOut * (0.26 + uThrottle * 0.34);
+        float a = density * fadeIn * fadeOut * (0.26 + uThrottle * 0.34) * engineLit(uThrottle);
         gl_FragColor = vec4(col * 1.15, a);
       }
     `,
@@ -267,9 +274,11 @@ function createEmbers(radius, length, uniforms) {
       uniform float uRadius;
       uniform float uLength;
       varying float vAge;
+      varying float vLit;
       void main() {
         float age = fract(aSeed.x + uTime * 0.45 * aSeed.w);
         vAge = age;
+        vLit = smoothstep(0.0, 0.12, uThrottle);
         float spread = uRadius * aSeed.z * (0.4 + age * 1.8);
         vec3 p = vec3(cos(aSeed.y) * spread, sin(aSeed.y) * spread, age * uLength * (0.8 + uThrottle * 0.7));
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -280,11 +289,12 @@ function createEmbers(radius, length, uniforms) {
     `,
     fragmentShader: /* glsl */ `
       varying float vAge;
+      varying float vLit;
       uniform vec3 uCoreColor;
       uniform vec3 uOuterColor;
       void main() {
         float r = length(gl_PointCoord - 0.5) * 2.0;
-        float a = smoothstep(1.0, 0.0, r) * pow(1.0 - vAge, 1.4) * smoothstep(0.0, 0.08, vAge);
+        float a = smoothstep(1.0, 0.0, r) * pow(1.0 - vAge, 1.4) * smoothstep(0.0, 0.08, vAge) * vLit;
         gl_FragColor = vec4(mix(uCoreColor, uOuterColor, vAge) * 2.0, a);
       }
     `,
@@ -331,6 +341,18 @@ export function createThrusterPlume({ radius = 0.42, length = 3.2, coreColor = 0
 const NOZZLE_ALIGN_FRACTION = 0.4;
 // How much wider the contrail is at its tail than at the nozzle (gas diffusing)
 const TRAIL_SPREAD = 3.0;
+// A camera-facing ribbon degenerates when you look straight down it (e.g. pitching up at
+// speed points the centre engine's trail at the chase camera): the strip goes edge-on and
+// its quads fold into a starburst. Keeping the side vector continuous (below) fixes the
+// folding; additionally fade segments that are almost perfectly edge-on, where the strip
+// would collapse to a flickering sliver. Normal chase-cam views sit around 0.97, so the
+// fade only touches near-perfect alignment.
+// |dot(trail direction, view direction)|: start fading at 0.985, fully gone at 0.999
+const EDGE_ON_FADE_START = 0.985;
+const EDGE_ON_FADE_END = 0.999;
+// …and fade trail that passes right by the camera, where quads blow up to screen size
+const NEAR_CAMERA_FADE_END = 0.8; // fully transparent this close (world units)
+const NEAR_CAMERA_FADE_START = 3.0; // fully visible from here out
 
 /**
  * Smooth 3D glowing ribbon contrail following an anchor point in world space.
@@ -356,6 +378,8 @@ export class EngineRibbonTrail {
     const vertCount = segments * 2;
     this.positions = new Float32Array(vertCount * 3);
     this.uvs = new Float32Array(vertCount * 2);
+    // Per-vertex visibility (edge-on + near-camera fade), recomputed every frame
+    this.fades = new Float32Array(vertCount);
 
     const indices = [];
     for (let i = 0; i < segments; i++) {
@@ -377,6 +401,7 @@ export class EngineRibbonTrail {
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(this.uvs, 2));
+    this.geometry.setAttribute('aFade', new THREE.BufferAttribute(this.fades, 1));
     this.geometry.setIndex(indices);
 
     this.uniforms = {
@@ -389,14 +414,18 @@ export class EngineRibbonTrail {
     this.material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: /* glsl */ `
+        attribute float aFade;
         varying vec2 vUv;
+        varying float vFade;
         void main() {
           vUv = uv;
+          vFade = aFade;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
         varying vec2 vUv;
+        varying float vFade;
         uniform vec3 uColor;
         uniform vec3 uCoreColor;
         uniform float uIntensity;
@@ -418,7 +447,7 @@ export class EngineRibbonTrail {
           float luma = dot(uColor, vec3(0.299, 0.587, 0.114));
           vec3 haze = mix(uColor, vec3(luma), 0.4 * vUv.x);
           vec3 col = mix(haze, uCoreColor, core * 0.7);
-          float alpha = pow(tTail, 1.6) * profile * breakup * 0.24 * uIntensity;
+          float alpha = pow(tTail, 1.6) * profile * breakup * 0.24 * uIntensity * vFade;
           gl_FragColor = vec4(col * 1.2, alpha);
         }
       `,
@@ -435,6 +464,7 @@ export class EngineRibbonTrail {
     this._tmpDir = new THREE.Vector3();
     this._tmpToCam = new THREE.Vector3();
     this._tmpSide = new THREE.Vector3();
+    this._prevSide = new THREE.Vector3(1, 0, 0);
     this._tmpIdeal = new THREE.Vector3();
   }
 
@@ -465,14 +495,13 @@ export class EngineRibbonTrail {
       }
     }
 
-    // Shift points when head moves enough or gently every frame for smooth taper
-    const dist = this.points[0].distanceTo(worldPos);
-    if (dist > 0.06 || driftVelocity) {
-      for (let i = this.segments - 1; i > 0; i--) {
-        this.points[i].copy(this.points[i - 1]);
-      }
-      this.points[0].copy(worldPos);
+    // Advance the history every frame, so trail length tracks speed: at a full stop all
+    // points converge on the nozzle within `segments` frames and the contrail dissipates
+    // instead of hanging frozen in space behind the ship.
+    for (let i = this.segments - 1; i > 0; i--) {
+      this.points[i].copy(this.points[i - 1]);
     }
+    this.points[0].copy(worldPos);
 
     this.uniforms.uIntensity.value = 0.55 + throttle * 0.85;
     this.uniforms.uTime.value += dt;
@@ -518,13 +547,27 @@ export class EngineRibbonTrail {
         this._tmpDir.normalize();
       }
 
-      this._tmpToCam.subVectors(cameraPos, p).normalize();
+      this._tmpToCam.subVectors(cameraPos, p);
+      const camDist = this._tmpToCam.length();
+      this._tmpToCam.divideScalar(camDist || 1);
       this._tmpSide.crossVectors(this._tmpDir, this._tmpToCam);
       if (this._tmpSide.lengthSq() < 1e-5) {
-        this._tmpSide.set(1, 0, 0);
+        // Looking exactly down the trail: no meaningful side vector, keep the last one
+        this._tmpSide.copy(this._prevSide);
       } else {
         this._tmpSide.normalize();
+        // Keep facing continuous along the strip: a sign flip between neighbours is what
+        // twists the ribbon into crossed "bow-tie" quads
+        if (i > 0 && this._tmpSide.dot(this._prevSide) < 0) this._tmpSide.negate();
       }
+      this._prevSide.copy(this._tmpSide);
+
+      const edgeOn = Math.abs(this._tmpDir.dot(this._tmpToCam));
+      const fade =
+        (1 - THREE.MathUtils.smoothstep(edgeOn, EDGE_ON_FADE_START, EDGE_ON_FADE_END)) *
+        THREE.MathUtils.smoothstep(camDist, NEAR_CAMERA_FADE_END, NEAR_CAMERA_FADE_START);
+      this.fades[i * 2] = fade;
+      this.fades[i * 2 + 1] = fade;
 
       const t = i / (this.segments - 1);
       // Widen with age (exhaust gas spreading out) instead of tapering to a hard point
@@ -539,6 +582,7 @@ export class EngineRibbonTrail {
       posArr[idx + 5] = p.z + this._tmpSide.z * halfW;
     }
     this.geometry.attributes.position.needsUpdate = true;
+    this.geometry.attributes.aFade.needsUpdate = true;
   }
 
   dispose() {

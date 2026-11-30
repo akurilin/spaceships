@@ -15,47 +15,151 @@
       href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=JetBrains+Mono:wght@400;600&display=swap"
       rel="stylesheet"
     />
+    <!-- Critical inline styles so the loading screen renders cleanly on frame 0 before CSS/JS bundles load -->
+    <style>
+      html, body { background: #050507; margin: 0; padding: 0; overflow: hidden; }
+      .hidden { display: none !important; }
+      #loading-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: radial-gradient(ellipse 70% 60% at 50% 42%, rgba(154, 122, 70, 0.12), transparent 68%), #050507;
+        color: #d9d1c1;
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        transition: opacity 0.32s ease, visibility 0.32s ease;
+      }
+      #loading-screen.is-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .loading-card {
+        width: 100%;
+        max-width: 460px;
+        padding: 28px 28px 24px;
+        background: rgba(9, 10, 13, 0.9);
+        border: 1px solid rgba(217, 209, 193, 0.16);
+        border-top: 2px solid #9a7a46;
+        box-sizing: border-box;
+      }
+    </style>
   </head>
   <body>
     <canvas id="viewport"></canvas>
 
-    <!-- HANGAR / SHIP SELECTION OVERLAY -->
-    <div id="hangar-ui" class="hangar-overlay">
-      <header class="hangar-header">
-        <div class="brand-lockup">
-          <span class="brand-tag">SECTOR FLIGHT</span>
-          <h1 class="brand-title">DRIFT</h1>
+    <!-- LOADING SCREEN (visible immediately on frame 0, reused between heavy asset transitions) -->
+    <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+      <div class="loading-card">
+        <div class="loading-crest">
+          <span id="loading-eyebrow" class="loading-eyebrow">DRIFT // SYSTEM BOOT</span>
+          <h2 id="loading-title" class="loading-title">INITIALIZING ENGINE</h2>
         </div>
-        <div class="sector-switcher" id="hangar-sectors" aria-label="Choose space sector"></div>
-      </header>
 
-      <section class="hangar-dock">
-        <div class="ship-meta-bar">
-          <div>
-            <div class="ship-callsign-row">
-              <span id="selected-callsign" class="ship-callsign">WING-60</span>
-              <span id="selected-name" class="ship-name">Valkyrie Interceptor</span>
+        <div class="loading-progress-wrap">
+          <div class="loading-progress-track">
+            <div id="loading-bar" class="loading-progress-bar" style="width: 12%"></div>
+          </div>
+          <div class="loading-meta-row">
+            <span id="loading-status" class="loading-status">
+              <span class="loading-dot" aria-hidden="true"></span>
+              <span id="loading-status-text">Loading application scripts &amp; 3D assets...</span>
+            </span>
+            <span id="loading-percent" class="loading-percent">12%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TRADITIONAL MAIN MENU (starts hidden until JS boots & routes cleanly) -->
+    <div id="hangar-ui" class="main-menu hidden">
+      <div class="menu-backdrop-decor" aria-hidden="true"></div>
+
+      <div class="menu-shell">
+        <!-- Left Column: Title & Classic Menu Commands -->
+        <aside class="menu-nav-col">
+          <div class="menu-title-block">
+            <span class="menu-eyebrow">FRONTIER SPACE FLIGHT</span>
+            <h1 class="menu-logo">DRIFT</h1>
+            <div class="menu-rule"></div>
+            <p class="menu-tagline">Piloted flight through derelict frontier sectors.</p>
+          </div>
+
+          <nav class="menu-commands" aria-label="Main menu">
+            <button id="launch-btn" class="menu-cmd primary" type="button">
+              <div class="menu-cmd-text">
+                <span class="menu-cmd-label">PLAY FLIGHT</span>
+                <span id="menu-play-summary" class="menu-cmd-sub">WING-60 · OCHRE DRIFT</span>
+              </div>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M5 12h14M13 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+
+            <button id="shipview-btn" class="menu-cmd" type="button" title="Inspect all ship models in the test grid arena">
+              <div class="menu-cmd-text">
+                <span class="menu-cmd-label">SHIP VIEW</span>
+                <span class="menu-cmd-sub">Unreal Grid Test Arena · Ghost Camera</span>
+              </div>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                <line x1="12" y1="22.08" x2="12" y2="12" />
+              </svg>
+            </button>
+
+            <button id="menu-settings-btn" class="menu-cmd" type="button" title="Open Settings">
+              <div class="menu-cmd-text">
+                <span class="menu-cmd-label">SETTINGS</span>
+                <span class="menu-cmd-sub">Controls · Graphics · Direct URL</span>
+              </div>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                <circle cx="12" cy="12" r="3" />
+                <path
+                  d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                />
+              </svg>
+            </button>
+          </nav>
+        </aside>
+
+        <!-- Right Column: Quick Map & Ship Loadout -->
+        <section class="menu-loadout-col" aria-label="Mission Loadout">
+          <div class="loadout-card">
+            <div class="loadout-section-head">
+              <span class="loadout-label">SELECT MAP</span>
+              <span id="selected-sector-sub" class="loadout-meta">SHATTERED ORBITAL FOUNDRY</span>
             </div>
-            <p id="selected-lore" class="ship-lore"></p>
+            <div class="menu-map-grid" id="hangar-sectors" aria-label="Choose space map"></div>
           </div>
-          <div class="ship-stats" id="selected-stats"></div>
-        </div>
 
-        <div class="ship-cards" id="ship-cards" role="radiogroup" aria-label="Select spacecraft"></div>
+          <div class="loadout-card">
+            <div class="loadout-section-head">
+              <span class="loadout-label">SELECT SPACECRAFT</span>
+              <span id="selected-name" class="loadout-meta">VALKYRIE INTERCEPTOR</span>
+            </div>
 
-        <div class="launch-row">
-          <button id="launch-btn" class="launch-btn" type="button">
-            <span>LAUNCH FLIGHT</span>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-              <path d="M5 12h14M13 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <div class="controls-hint">
-            <span class="hint-mobile">Touch stick + Boost / Brake / Roll · Drag ship to inspect</span>
-            <span class="hint-desktop">Mouse to steer · W / S Throttle · A / D Strafe · Q / E Roll · Esc releases mouse</span>
+            <div class="ship-cards" id="ship-cards" role="radiogroup" aria-label="Select spacecraft"></div>
+
+            <div class="menu-ship-detail">
+              <div class="menu-ship-bio">
+                <span id="selected-callsign" class="ship-callsign">WING-60</span>
+                <p id="selected-lore" class="ship-lore"></p>
+              </div>
+              <div class="ship-stats" id="selected-stats"></div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
+
+      <footer class="menu-footer">
+        <span class="hint-mobile">Touch stick + Boost / Brake / Roll</span>
+        <span class="hint-desktop">Flight: Mouse Steer · Wheel Zoom · W/S Throttle · X Stop · A/D Strafe · Q/E Roll · Esc Release</span>
+        <span class="menu-url-tip">Direct URL: ?mode=flight | ?mode=shipview</span>
+      </footer>
     </div>
 
     <!-- IN-FLIGHT HUD -->
@@ -77,15 +181,21 @@
         </div>
 
         <div class="hud-actions">
-          <button id="btn-sector" class="hud-btn" type="button" title="Switch Space Sector">
+          <button id="btn-sector" class="hud-btn" type="button" title="Switch Space Map">
             <span class="sector-dot" id="hud-sector-dot"></span>
-            <span class="hud-btn-label">Sector</span>
+            <span class="hud-btn-label">Map</span>
           </button>
           <button id="btn-invert" class="hud-btn" type="button" title="Toggle Invert Pitch">
             <span class="hud-btn-label" id="invert-label">Pitch: Normal</span>
           </button>
           <button id="btn-touch-toggle" class="hud-btn desktop-only" type="button" title="Toggle On-Screen Touch Controls">
             <span class="hud-btn-label">Pad</span>
+          </button>
+          <button id="btn-flight-shipview" class="hud-btn" type="button" title="Enter Ship View Test Arena">
+            <span class="hud-btn-label">Ship View</span>
+          </button>
+          <button id="btn-flight-settings" class="hud-btn" type="button" title="Open Settings">
+            <span class="hud-btn-label">Settings</span>
           </button>
           <button id="btn-mute" class="hud-btn icon-btn" type="button" title="Toggle Audio" aria-label="Toggle Audio">
             <svg id="icon-sound-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -99,8 +209,8 @@
               <line x1="17" y1="9" x2="23" y2="15" />
             </svg>
           </button>
-          <button id="btn-hangar" class="hud-btn accent-outline" type="button" title="Change Ship">
-            <span class="hud-btn-label">Hangar</span>
+          <button id="btn-hangar" class="hud-btn accent-outline" type="button" title="Return to Main Menu">
+            <span class="hud-btn-label">Menu</span>
           </button>
         </div>
       </div>
@@ -113,9 +223,6 @@
 
       <!-- Shown on desktop whenever the mouse isn't captured for steering -->
       <div id="capture-hint" class="capture-hint" aria-live="polite">Click to take the helm</div>
-
-      <!-- Toast banner for sector switch or ring gate pass -->
-      <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
 
       <!-- Mobile / Touch Flight Controls -->
       <div id="touch-controls" class="touch-controls">
@@ -142,6 +249,167 @@
         </div>
       </div>
     </div>
+
+    <!-- SHIP VIEW / MODEL TEST ARENA HUD -->
+    <div id="shipview-hud" class="shipview-hud hidden">
+      <div class="hud-top">
+        <div class="telemetry-pill shipview-pill">
+          <div class="telemetry-row">
+            <span class="sv-badge">SHIP VIEW</span>
+            <span class="hud-divider">/</span>
+            <span id="sv-nearest-callsign" class="hud-callsign">WING-60</span>
+          </div>
+          <div class="sv-sub-row">
+            <span id="sv-nearest-name" class="sv-nearest-name">Valkyrie Interceptor</span>
+            <span class="hud-divider">·</span>
+            <span id="sv-speed-readout" class="sv-speed">36 m/s</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="sv-btn-rotate" class="hud-btn active" type="button" title="Toggle Y-Axis Rotation (R)">
+            <span class="hud-btn-label" id="sv-rotate-label">Spin: On</span>
+          </button>
+          <button id="sv-btn-lighting" class="hud-btn" type="button" title="Toggle Studio vs Gothic Lighting (T)">
+            <span class="hud-btn-label" id="sv-lighting-label">Light: Studio</span>
+          </button>
+          <button id="sv-btn-engines" class="hud-btn" type="button" title="Cycle Engine Plumes">
+            <span class="hud-btn-label" id="sv-engines-label">Engines: Idle</span>
+          </button>
+          <button id="sv-btn-settings" class="hud-btn" type="button" title="Open Settings">
+            <span class="hud-btn-label">Settings</span>
+          </button>
+          <button id="sv-btn-fly" class="hud-btn" type="button" title="Launch Flight with Current Ship">
+            <span class="hud-btn-label">Fly Ship</span>
+          </button>
+          <button id="sv-btn-menu" class="hud-btn accent-outline" type="button" title="Return to Main Menu">
+            <span class="hud-btn-label">Menu</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="shipview-bottom">
+        <div class="sv-focus-bar" id="sv-focus-bar" aria-label="Jump to ship bay"></div>
+        <div class="sv-controls-hint">
+          WASD Fly · Q/E Down/Up · Drag Look · MMB Pan · Wheel Zoom · Shift Fast · Alt Slow · 1–3 Jump · 0 Overview · R Spin
+        </div>
+      </div>
+    </div>
+
+    <!-- SETTINGS MODAL -->
+    <div id="settings-modal" class="settings-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="settings-panel">
+        <header class="settings-header">
+          <div>
+            <span class="brand-tag">CONFIGURATION</span>
+            <h2 id="settings-title" class="settings-title">SETTINGS</h2>
+          </div>
+          <button id="settings-close-btn" class="hud-btn icon-btn" type="button" aria-label="Close Settings">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </header>
+
+        <div class="settings-body">
+          <div class="settings-section">
+            <h3 class="settings-section-title">Flight &amp; Camera</h3>
+            <label class="setting-row">
+              <span>Invert Pitch</span>
+              <input id="set-invert-y" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span>Mouse Sensitivity <em id="val-sensitivity">1.0x</em></span>
+              <input id="set-sensitivity" type="range" min="0.4" max="2.5" step="0.05" value="1.0" />
+            </label>
+            <label class="setting-row">
+              <span>Camera FOV <em id="val-fov">58°</em></span>
+              <input id="set-fov" type="range" min="45" max="85" step="1" value="58" />
+            </label>
+            <label class="setting-row">
+              <span>Touch Controls</span>
+              <select id="set-touch">
+                <option value="auto">Auto</option>
+                <option value="on">Always On</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>Engine Audio</span>
+              <input id="set-audio" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <h3 class="settings-section-title">Graphics &amp; Telemetry</h3>
+            <label class="setting-row">
+              <span>Bloom Post-Process</span>
+              <input id="set-bloom" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span>Gothic Color Grade</span>
+              <input id="set-grade" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span>Real-Time Shadows</span>
+              <input id="set-shadows" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span>Performance Overlay</span>
+              <input id="set-perf" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <h3 class="settings-section-title">Ship View Arena</h3>
+            <label class="setting-row">
+              <span>Auto-Rotate Ships (Y-Axis)</span>
+              <input id="set-rotate" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span>Rotation Speed <em id="val-rot-speed">0.38 rad/s</em></span>
+              <input id="set-rot-speed" type="range" min="0" max="1.6" step="0.02" value="0.38" />
+            </label>
+            <label class="setting-row">
+              <span>Ghost Camera Speed <em id="val-ghost-speed">36 m/s</em></span>
+              <input id="set-ghost-speed" type="range" min="10" max="120" step="2" value="36" />
+            </label>
+            <label class="setting-row">
+              <span>Arena Lighting</span>
+              <select id="set-lighting">
+                <option value="studio">Studio Neutral (UE Grid)</option>
+                <option value="gothic">In-Game Gothic Space</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>Display Thruster Plumes</span>
+              <select id="set-engines">
+                <option value="off">Off</option>
+                <option value="idle">Idle Glow</option>
+                <option value="boost">Full Afterburner</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="settings-section settings-url-section">
+            <h3 class="settings-section-title">Direct Launch URL</h3>
+            <div class="url-preview-row">
+              <input id="settings-url-preview" class="url-preview-input" type="text" readonly />
+              <button id="settings-copy-url" class="hud-btn" type="button">Copy URL</button>
+            </div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <button id="settings-reset-btn" class="hud-btn" type="button">Reset Defaults</button>
+          <button id="settings-done-btn" class="launch-btn settings-done-btn" type="button">Done</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Global Toast banner -->
+    <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
 
     <script type="module" src="/src/main.js"></script>
   </body>

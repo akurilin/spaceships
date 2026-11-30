@@ -1,10 +1,13 @@
 // Mouse-aim tuning: pixels of mouse travel (while pointer-locked) to reach full stick deflection.
-// e.g. 260px right = hard right turn. The aim point stays where you leave it (no auto-centering),
+// e.g. 300px right = hard right turn. The aim point stays where you leave it (no auto-centering),
 // so the ship keeps turning until you bring the mouse back, like a virtual joystick.
-const MOUSE_FULL_DEFLECTION_PX = 260;
-const MOUSE_AIM_DEADZONE = 0.06;
+const MOUSE_FULL_DEFLECTION_PX = 300;
+const MOUSE_AIM_DEADZONE = 0.05;
+// Response curve exponent: >1 makes small mouse offsets very gentle while full deflection
+// still reaches the max turn rate. e.g. with 1.5: 100px → ~16% turn rate, 200px → ~52%.
+const MOUSE_RESPONSE_EXPONENT = 1.5;
 
-// Keyboard bindings: W/S throttle up/down, A/D strafe, arrows steer, Q/E roll (ship + camera)
+// Keyboard bindings: W/S throttle up/down, X all stop, A/D strafe, arrows steer, Q/E roll
 const KEYS_THROTTLE_UP = ['KeyW'];
 const KEYS_THROTTLE_DOWN = ['KeyS'];
 const KEYS_STRAFE_LEFT = ['KeyA'];
@@ -15,6 +18,7 @@ const KEYS_STEER_UP = ['ArrowUp'];
 const KEYS_STEER_DOWN = ['ArrowDown'];
 const KEYS_ROLL_LEFT = ['KeyQ'];
 const KEYS_ROLL_RIGHT = ['KeyE'];
+const KEY_ALL_STOP = 'KeyX';
 
 export class InputManager {
   constructor({
@@ -26,7 +30,9 @@ export class InputManager {
     brakeBtn,
     rollBtn,
     onBarrelRoll,
-    onHangarDrag
+    onHangarDrag,
+    onAllStop,
+    onWheelZoom
   }) {
     this.canvas = canvas;
     this.joystickZone = joystickZone;
@@ -37,9 +43,13 @@ export class InputManager {
     this.rollBtn = rollBtn;
     this.onBarrelRoll = onBarrelRoll;
     this.onHangarDrag = onHangarDrag;
+    this.onAllStop = onAllStop;
+    this.onWheelZoom = onWheelZoom;
 
     this.invertY = false;
+    this.sensitivity = 1.0;
     this.flightActive = false;
+    this.hangarActive = true;
 
     // Keyboard state
     this.keys = new Set();
@@ -72,6 +82,20 @@ export class InputManager {
     this._bindTouchButtons();
     this._bindCanvasDrag();
     this._bindPointerLock();
+    this._bindWheelZoom();
+  }
+
+  _bindWheelZoom() {
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.flightActive) return;
+        if (!this.pointerLocked && e.target !== this.canvas) return;
+        e.preventDefault();
+        this.onWheelZoom?.(e.deltaY);
+      },
+      { passive: false }
+    );
   }
 
   /** Capture the mouse for steering. Must be called from a user gesture (click/keypress). */
@@ -107,6 +131,11 @@ export class InputManager {
     }
   }
 
+  setMode(mode) {
+    this.hangarActive = mode === 'menu';
+    this.setFlightActive(mode === 'flight');
+  }
+
   _bindPointerLock() {
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.canvas;
@@ -117,9 +146,10 @@ export class InputManager {
 
     document.addEventListener('mousemove', (e) => {
       if (!this.pointerLocked || !this.flightActive) return;
-      this.mouseAimX += e.movementX / MOUSE_FULL_DEFLECTION_PX;
+      const denom = MOUSE_FULL_DEFLECTION_PX / Math.max(0.3, this.sensitivity);
+      this.mouseAimX += e.movementX / denom;
       // Mouse up (negative movementY) = nose up
-      this.mouseAimY -= e.movementY / MOUSE_FULL_DEFLECTION_PX;
+      this.mouseAimY -= e.movementY / denom;
       // Clamp to unit disc so diagonal aim isn't stronger than straight aim
       const mag = Math.hypot(this.mouseAimX, this.mouseAimY);
       if (mag > 1) {
@@ -135,6 +165,7 @@ export class InputManager {
         if (this.flightActive) e.preventDefault();
       }
       this.keys.add(e.code);
+      if (this.flightActive && e.code === KEY_ALL_STOP && !e.repeat) this.onAllStop?.();
 
     });
 
@@ -281,6 +312,7 @@ export class InputManager {
   _bindCanvasDrag() {
     const el = this.canvas;
     el.addEventListener('pointerdown', (e) => {
+      if (!this.flightActive && !this.hangarActive) return;
       // Desktop: clicking the viewport in flight captures the mouse instead of drag-steering
       if (this.flightActive && e.pointerType === 'mouse') {
         this.requestMouseCapture();
@@ -331,7 +363,7 @@ export class InputManager {
     if (this.pointerLocked) {
       const mag = Math.hypot(this.mouseAimX, this.mouseAimY);
       if (mag > MOUSE_AIM_DEADZONE) {
-        const scaled = (mag - MOUSE_AIM_DEADZONE) / (1 - MOUSE_AIM_DEADZONE);
+        const scaled = Math.pow((mag - MOUSE_AIM_DEADZONE) / (1 - MOUSE_AIM_DEADZONE), MOUSE_RESPONSE_EXPONENT);
         mx = (this.mouseAimX / mag) * scaled;
         my = (this.mouseAimY / mag) * scaled;
       }

@@ -1,0 +1,277 @@
+import { SECTORS } from './sectors.js';
+import { SHIP_ROSTER } from '../ships/shipBuilder.js';
+
+/**
+ * Canonical app modes:
+ *  - 'menu'     : Starting main menu (live hangar preview, switch maps/ships, launch flight, enter ship view, settings)
+ *  - 'flight'   : Regular third-person space flight game mode
+ *  - 'shipview' : Unreal-style grid test arena displaying all ships slowly rotating on Y with fast ghost camera
+ */
+export const MODES = ['menu', 'flight', 'shipview'];
+
+const MODE_ALIASES = {
+  menu: 'menu',
+  hangar: 'menu',
+  home: 'menu',
+  start: 'menu',
+  flight: 'flight',
+  game: 'flight',
+  play: 'flight',
+  fly: 'flight',
+  shipview: 'shipview',
+  'ship-view': 'shipview',
+  showcase: 'shipview',
+  gallery: 'shipview',
+  ships: 'shipview',
+  viewer: 'shipview',
+  test: 'shipview'
+};
+
+export const DEFAULT_SETTINGS = {
+  mode: 'menu',
+  map: SECTORS[0].id,
+  ship: SHIP_ROSTER[0].id,
+  // Gameplay / Controls
+  invertY: false,
+  sensitivity: 1.0,
+  fov: 58,
+  touchControls: 'auto', // 'auto' | 'on' | 'off'
+  audio: false,
+  // Graphics / HUD
+  bloom: true,
+  grade: true,
+  shadows: true,
+  perf: false,
+  hud: true,
+  // Ship View options
+  rotate: true,
+  rotSpeed: 0.38,
+  rotY: null, // optional explicit initial Y angle in radians for deterministic inspection
+  ghostSpeed: 36,
+  lighting: 'studio', // 'studio' | 'gothic'
+  engines: 'idle', // 'off' | 'idle' | 'boost'
+  // Optional deterministic camera overrides (for agentic testing / deep links)
+  cam: null, // [x, y, z]
+  look: null // [x, y, z]
+};
+
+function parseBool(raw, fallback) {
+  if (raw == null || raw === '') return fallback;
+  const v = String(raw).trim().toLowerCase();
+  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
+  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
+  return fallback;
+}
+
+function parseNumber(raw, fallback, min = -Infinity, max = Infinity) {
+  if (raw == null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function parseVec3(raw) {
+  if (!raw) return null;
+  const parts = String(raw)
+    .split(',')
+    .map((s) => Number(s.trim()));
+  if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) {
+    return null;
+  }
+  return [parts[0], parts[1], parts[2]];
+}
+
+export function resolveSectorIndex(raw) {
+  if (raw == null || raw === '') return 0;
+  const str = String(raw).trim().toLowerCase();
+  if (/^\d+$/.test(str)) {
+    const idx = Number(str);
+    if (idx >= 0 && idx < SECTORS.length) return idx;
+  }
+  const exact = SECTORS.findIndex((s) => s.id.toLowerCase() === str || s.name.toLowerCase() === str);
+  if (exact !== -1) return exact;
+  const partial = SECTORS.findIndex(
+    (s) => s.id.toLowerCase().includes(str) || s.name.toLowerCase().includes(str)
+  );
+  return partial !== -1 ? partial : 0;
+}
+
+export function resolveShipId(raw) {
+  if (raw == null || raw === '') return SHIP_ROSTER[0].id;
+  const str = String(raw).trim().toLowerCase();
+  if (str === 'all' || str === 'overview') return 'all';
+  if (/^\d+$/.test(str)) {
+    const idx = Number(str);
+    if (idx >= 0 && idx < SHIP_ROSTER.length) return SHIP_ROSTER[idx].id;
+  }
+  const exact = SHIP_ROSTER.find(
+    (s) => s.id.toLowerCase() === str || s.callsign.toLowerCase() === str || s.name.toLowerCase() === str
+  );
+  if (exact) return exact.id;
+  const partial = SHIP_ROSTER.find(
+    (s) =>
+      s.id.toLowerCase().includes(str) ||
+      s.callsign.toLowerCase().includes(str) ||
+      s.name.toLowerCase().includes(str)
+  );
+  return partial ? partial.id : SHIP_ROSTER[0].id;
+}
+
+/**
+ * Pure, stateless parse of URL query parameters into a full settings object.
+ * No localStorage or implicit state is consulted, so any URL reproduces the exact same launch state.
+ */
+export function parseSettingsFromUrl(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  const get = (...keys) => {
+    for (const k of keys) {
+      if (params.has(k)) return params.get(k);
+    }
+    return null;
+  };
+
+  const settings = { ...DEFAULT_SETTINGS };
+
+  const rawMode = get('mode', 'm');
+  if (rawMode) {
+    const mapped = MODE_ALIASES[rawMode.trim().toLowerCase()];
+    if (mapped) settings.mode = mapped;
+  }
+
+  const rawMap = get('map', 'sector');
+  const sectorIdx = resolveSectorIndex(rawMap);
+  settings.map = SECTORS[sectorIdx].id;
+
+  const rawShip = get('ship', 'craft');
+  let shipExplicit = false;
+  if (rawShip != null && rawShip !== '') {
+    shipExplicit = true;
+    const resolved = resolveShipId(rawShip);
+    settings.ship = resolved === 'all' ? SHIP_ROSTER[0].id : resolved;
+  }
+
+  settings.invertY = parseBool(get('invertY', 'invertPitch', 'invert'), DEFAULT_SETTINGS.invertY);
+  settings.sensitivity = parseNumber(get('sensitivity', 'sens', 'mouseSens'), DEFAULT_SETTINGS.sensitivity, 0.3, 3.0);
+  settings.fov = parseNumber(get('fov'), DEFAULT_SETTINGS.fov, 40, 95);
+
+  const rawTouch = get('touchControls', 'touch', 'pad');
+  if (rawTouch != null) {
+    const t = rawTouch.trim().toLowerCase();
+    if (t === 'on' || t === '1' || t === 'true') settings.touchControls = 'on';
+    else if (t === 'off' || t === '0' || t === 'false') settings.touchControls = 'off';
+    else if (t === 'auto') settings.touchControls = 'auto';
+  }
+
+  settings.audio = parseBool(get('audio', 'sound'), DEFAULT_SETTINGS.audio);
+  settings.bloom = parseBool(get('bloom'), DEFAULT_SETTINGS.bloom);
+  settings.grade = parseBool(get('grade', 'gothic'), DEFAULT_SETTINGS.grade);
+  settings.shadows = parseBool(get('shadows', 'shadow'), DEFAULT_SETTINGS.shadows);
+  settings.perf = parseBool(get('perf', 'fps', 'stats'), DEFAULT_SETTINGS.perf);
+  settings.hud = parseBool(get('hud', 'ui'), DEFAULT_SETTINGS.hud);
+
+  // Ship View specific
+  settings.rotate = parseBool(get('rotate', 'spin'), DEFAULT_SETTINGS.rotate);
+  settings.rotSpeed = parseNumber(get('rotSpeed', 'spinSpeed'), DEFAULT_SETTINGS.rotSpeed, -4.0, 4.0);
+  const rawRotY = get('rotY', 'angle');
+  settings.rotY = rawRotY != null && rawRotY !== '' ? parseNumber(rawRotY, 0, -Math.PI * 4, Math.PI * 4) : null;
+  settings.ghostSpeed = parseNumber(get('ghostSpeed', 'flySpeed', 'speed'), DEFAULT_SETTINGS.ghostSpeed, 5, 160);
+
+  const rawLighting = get('lighting', 'light');
+  if (rawLighting) {
+    const l = rawLighting.trim().toLowerCase();
+    if (l === 'studio' || l === 'neutral' || l === 'ue' || l === 'grid') settings.lighting = 'studio';
+    else if (l === 'gothic' || l === 'space' || l === 'game' || l === 'sector') settings.lighting = 'gothic';
+  }
+
+  const rawEngines = get('engines', 'plumes', 'thrusters');
+  if (rawEngines) {
+    const e = rawEngines.trim().toLowerCase();
+    if (e === 'off' || e === '0' || e === 'false') settings.engines = 'off';
+    else if (e === 'boost' || e === 'full' || e === 'max' || e === 'high') settings.engines = 'boost';
+    else if (e === 'idle' || e === 'on' || e === '1' || e === 'cruise') settings.engines = 'idle';
+  }
+
+  // Optional deterministic camera overrides (supports cam=x,y,z + look=x,y,z OR cam=x,y,z,lx,ly,lz)
+  const rawCam = get('cam', 'camera');
+  if (rawCam) {
+    const parts = String(rawCam)
+      .split(',')
+      .map((s) => Number(s.trim()));
+    if (parts.length >= 6 && parts.slice(0, 6).every(Number.isFinite)) {
+      settings.cam = [parts[0], parts[1], parts[2]];
+      settings.look = [parts[3], parts[4], parts[5]];
+    } else if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
+      settings.cam = [parts[0], parts[1], parts[2]];
+    }
+  }
+  const rawLook = get('look', 'target');
+  if (rawLook) {
+    const parsedLook = parseVec3(rawLook);
+    if (parsedLook) settings.look = parsedLook;
+  }
+
+  return {
+    settings,
+    meta: {
+      hasUrlParams: params.toString().length > 0,
+      shipExplicit,
+      shipOverviewRequested: rawShip != null && ['all', 'overview'].includes(rawShip.trim().toLowerCase()),
+      perfExplicit: params.has('perf') || params.has('fps') || params.has('stats')
+    }
+  };
+}
+
+/**
+ * Serializes active settings into a clean URL query string (omitting defaults where clean,
+ * while always including mode/map/ship when outside the default menu view for easy sharing/testing).
+ */
+export function buildUrlFromSettings(settings, { includeCamera = null, includeLook = null } = {}) {
+  const params = new URLSearchParams();
+
+  const includeCore = settings.mode !== 'menu';
+  if (includeCore || settings.mode !== DEFAULT_SETTINGS.mode) {
+    params.set('mode', settings.mode);
+  }
+  if (settings.mode !== 'shipview' && (includeCore || settings.map !== DEFAULT_SETTINGS.map)) {
+    params.set('map', settings.map);
+  }
+  if (includeCore || settings.ship !== DEFAULT_SETTINGS.ship) {
+    params.set('ship', settings.ship);
+  }
+
+  if (settings.invertY !== DEFAULT_SETTINGS.invertY) params.set('invertY', settings.invertY ? '1' : '0');
+  if (Math.abs(settings.sensitivity - DEFAULT_SETTINGS.sensitivity) > 0.01) {
+    params.set('sensitivity', Number(settings.sensitivity).toFixed(2).replace(/\.?0+$/, ''));
+  }
+  if (Math.round(settings.fov) !== DEFAULT_SETTINGS.fov) params.set('fov', String(Math.round(settings.fov)));
+  if (settings.touchControls !== DEFAULT_SETTINGS.touchControls) params.set('pad', settings.touchControls);
+  if (settings.audio !== DEFAULT_SETTINGS.audio) params.set('audio', settings.audio ? '1' : '0');
+  if (settings.bloom !== DEFAULT_SETTINGS.bloom) params.set('bloom', settings.bloom ? '1' : '0');
+  if (settings.grade !== DEFAULT_SETTINGS.grade) params.set('grade', settings.grade ? '1' : '0');
+  if (settings.shadows !== DEFAULT_SETTINGS.shadows) params.set('shadows', settings.shadows ? '1' : '0');
+  if (settings.perf !== DEFAULT_SETTINGS.perf) params.set('perf', settings.perf ? '1' : '0');
+  if (settings.hud !== DEFAULT_SETTINGS.hud) params.set('hud', settings.hud ? '1' : '0');
+
+  if (settings.mode === 'shipview') {
+    if (settings.rotate !== DEFAULT_SETTINGS.rotate) params.set('rotate', settings.rotate ? '1' : '0');
+    if (Math.abs(settings.rotSpeed - DEFAULT_SETTINGS.rotSpeed) > 0.01) {
+      params.set('rotSpeed', Number(settings.rotSpeed).toFixed(2).replace(/\.?0+$/, ''));
+    }
+    if (Math.round(settings.ghostSpeed) !== DEFAULT_SETTINGS.ghostSpeed) {
+      params.set('ghostSpeed', String(Math.round(settings.ghostSpeed)));
+    }
+    if (settings.lighting !== DEFAULT_SETTINGS.lighting) params.set('lighting', settings.lighting);
+    if (settings.engines !== DEFAULT_SETTINGS.engines) params.set('engines', settings.engines);
+  }
+
+  if (includeCamera && includeCamera.length === 3) {
+    params.set('cam', includeCamera.map((n) => Number(n).toFixed(2)).join(','));
+  }
+  if (includeLook && includeLook.length === 3) {
+    params.set('look', includeLook.map((n) => Number(n).toFixed(2)).join(','));
+  }
+
+  const qs = params.toString();
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return qs ? `${base}?${qs}` : base;
+}

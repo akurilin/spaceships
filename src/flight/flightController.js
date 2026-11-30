@@ -1,18 +1,42 @@
 import * as THREE from 'three';
 
 // Throttle lever position (0..1) that corresponds to cruise speed.
-// 0 → brakeSpeed, THROTTLE_CRUISE → cruiseSpeed, 1 → boostSpeed (piecewise linear).
+// 0 → full stop, THROTTLE_CRUISE → cruiseSpeed, 1 → boostSpeed (piecewise linear).
 export const THROTTLE_CRUISE = 0.45;
 // Lever travel per second while W/S is held (full sweep 0→1 in ~1.4s)
 const THROTTLE_LEVER_RATE = 0.7;
+// Speed easing toward the throttle target (1/s): speeding up vs slowing down
+const ACCEL_RESPONSE = 3.2;
+const DECEL_RESPONSE = 1.6;
+// Below this speed (units/s) with the lever at zero, the ship is considered fully stopped
+const STOP_SNAP_SPEED = 0.05;
 // Lever position above which we treat the ship as boosting (camera FOV kick, reticle)
 export const BOOST_THRESHOLD = 0.85;
 // Lateral strafe speed (A/D) as a fraction of cruise speed, plus visual lean into the slide
 const STRAFE_SPEED_FRACTION = 0.55;
 const STRAFE_BANK = 0.32;
+/*
+ * Handling feel — tuned for long-distance cruising, not dogfighting. The ship carries
+ * angular momentum: stick input sets a TARGET turn rate, and the actual rate eases toward
+ * it, so turns build up and glide to a stop instead of snapping.
+ *   full stick:  ~50°/s top turn rate, ~1 s to build up, ~1 s to coast out
+ */
+// Input filter on raw stick/mouse before it becomes a target rate (1/s)
+const STEER_SMOOTHING = 5.0;
+// Multiplier on each ship's yawRate/pitchRate (rad/s at full deflection)
+const TURN_RATE_SCALE = 0.58;
+// How quickly actual turn rate chases the target (1/s); lower = more momentum / glide
+const TURN_RESPONSE = 1.9;
+// Fraction of each ship's maxBank used for the cosmetic lean into turns
+const BANK_SCALE = 0.55;
+// Lean easing as a fraction of the ship's rollRate (slower = smoother lean in/out)
+const BANK_SMOOTHING = 0.45;
+// How quickly velocity swings to follow the nose (1/s); lower = the ship carries its
+// momentum further through a turn before the path catches up
+const VELOCITY_RESPONSE = 3.0;
 // Q/E roll: max roll rate (rad/s) and how quickly it spins up / settles (1/s)
-const ROLL_RATE = 1.9;
-const ROLL_RESPONSE = 6.0;
+const ROLL_RATE = 1.3;
+const ROLL_RESPONSE = 2.4;
 
 /*
  * Orientation model
@@ -36,6 +60,9 @@ export class FlightController {
     this.bodyQuaternion = new THREE.Quaternion(); // true attitude (camera follows this)
     this.quaternion = new THREE.Quaternion(); // body + cosmetic bank (ship mesh shows this)
     this.smoothRoll = 0;
+    // Actual angular velocity about local yaw/pitch axes (rad/s), with momentum
+    this.yawVel = 0;
+    this.pitchVel = 0;
 
     this.yaw = 0;
     this.pitch = 0;
@@ -80,6 +107,8 @@ export class FlightController {
     this.throttleSetting = THROTTLE_CRUISE;
     this.smoothStrafe = 0;
     this.smoothRoll = 0;
+    this.yawVel = 0;
+    this.pitchVel = 0;
     this.rollTimer = 0;
     this.extraRollAngle = 0;
     this._deflectVel.set(0, 0, 0);
@@ -113,8 +142,8 @@ export class FlightController {
   update(dt, input, pushVec = null) {
     const cfg = this.config;
 
-    // 1. Silky exponential smoothing on steering input
-    const steerSmooth = 1 - Math.exp(-9.5 * dt);
+    // 1. Gentle filter on steering input
+    const steerSmooth = 1 - Math.exp(-STEER_SMOOTHING * dt);
     this.smoothSteerX += (input.steerX - this.smoothSteerX) * steerSmooth;
     this.smoothSteerY += (input.steerY - this.smoothSteerY) * steerSmooth;
 
@@ -122,10 +151,14 @@ export class FlightController {
     // steering Y → pitch about local right, Q/E → roll about local forward. No pitch clamp
     // or auto-levelling: in space there is no "up", and the camera rolls with you.
     this.smoothRoll += ((input.roll || 0) - this.smoothRoll) * (1 - Math.exp(-ROLL_RESPONSE * dt));
+    // Angular momentum: actual turn rates ease toward the stick's target rates
+    const turnAlpha = 1 - Math.exp(-TURN_RESPONSE * dt);
+    this.yawVel += (this.smoothSteerX * cfg.yawRate * TURN_RATE_SCALE - this.yawVel) * turnAlpha;
+    this.pitchVel += (this.smoothSteerY * cfg.pitchRate * TURN_RATE_SCALE - this.pitchVel) * turnAlpha;
     // steerX > 0 turns right (negative rotation about +Y)
-    this._applyLocalRotation(AXIS_Y, -this.smoothSteerX * cfg.yawRate * dt);
+    this._applyLocalRotation(AXIS_Y, -this.yawVel * dt);
     // steerY > 0 pitches nose UP (positive rotation about +X)
-    this._applyLocalRotation(AXIS_X, this.smoothSteerY * cfg.pitchRate * dt);
+    this._applyLocalRotation(AXIS_X, this.pitchVel * dt);
     // roll > 0 (E) rolls clockwise as seen from the cockpit (negative rotation about +Z, the aft axis)
     this._applyLocalRotation(AXIS_Z, -this.smoothRoll * ROLL_RATE * dt);
     this.bodyQuaternion.normalize();
@@ -134,8 +167,10 @@ export class FlightController {
     this.smoothStrafe += ((input.strafe || 0) - this.smoothStrafe) * (1 - Math.exp(-4.0 * dt));
 
     // 3. Natural expressive visual banking into turns (and a lighter lean into strafes)
-    const targetBank = -this.smoothSteerX * cfg.maxBank - this.smoothStrafe * STRAFE_BANK;
-    const bankAlpha = 1 - Math.exp(-cfg.rollRate * dt);
+    // Lean follows how hard the ship is ACTUALLY turning (not the raw stick), so it rolls
+    // in and out with the turn's momentum
+    const targetBank = -this.turnX * cfg.maxBank * BANK_SCALE - this.smoothStrafe * STRAFE_BANK;
+    const bankAlpha = 1 - Math.exp(-cfg.rollRate * BANK_SMOOTHING * dt);
     this.bank += (targetBank - this.bank) * bankAlpha;
 
     // 4. Crisp 360° Barrel Roll
@@ -160,11 +195,14 @@ export class FlightController {
     const s = this.throttleSetting;
     const targetSpeed =
       s < THROTTLE_CRUISE
-        ? THREE.MathUtils.lerp(cfg.brakeSpeed, cfg.cruiseSpeed, s / THROTTLE_CRUISE)
+        ? THREE.MathUtils.lerp(0, cfg.cruiseSpeed, s / THROTTLE_CRUISE)
         : THREE.MathUtils.lerp(cfg.cruiseSpeed, cfg.boostSpeed, (s - THROTTLE_CRUISE) / (1 - THROTTLE_CRUISE));
 
-    const accelRate = targetSpeed > this.speed ? 3.2 : 2.9;
+    // Slowing down is gentler than speeding up so the ship glides to a halt
+    const accelRate = targetSpeed > this.speed ? ACCEL_RESPONSE : DECEL_RESPONSE;
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-accelRate * dt));
+    // Exponential easing never quite reaches zero; snap so "stopped" really means stopped
+    if (targetSpeed === 0 && this.speed < STOP_SNAP_SPEED) this.speed = 0;
     this.throttleNorm += (s - this.throttleNorm) * (1 - Math.exp(-5.0 * dt));
 
     // 6. Compose orientation & integrate fluid velocity with light momentum drift
@@ -180,8 +218,12 @@ export class FlightController {
       this._desiredVel.addScaledVector(this._right, lateral);
     }
 
-    const velLerp = 1 - Math.exp(-5.4 * dt);
+    const velLerp = 1 - Math.exp(-VELOCITY_RESPONSE * dt);
     this.velocity.lerp(this._desiredVel, velLerp);
+    // Same snap for the velocity vector, so a stopped ship doesn't creep forever
+    if (this._desiredVel.lengthSq() === 0 && this.velocity.lengthSq() < STOP_SNAP_SPEED * STOP_SNAP_SPEED) {
+      this.velocity.set(0, 0, 0);
+    }
 
     // Gentle asteroid deflection bounce without ever feeling harsh
     if (pushVec && pushVec.lengthSq() > 0.0001) {
@@ -204,6 +246,21 @@ export class FlightController {
     this.quaternion
       .copy(this.bodyQuaternion)
       .multiply(this._tmpQuat.setFromAxisAngle(AXIS_Z, this.bank + this.extraRollAngle));
+  }
+
+  /** Current yaw turn as a fraction of the max turn rate (−1..1, + = turning right). */
+  get turnX() {
+    return this.yawVel / (this.config.yawRate * TURN_RATE_SCALE);
+  }
+
+  /** Current pitch turn as a fraction of the max pitch rate (−1..1, + = nose rising). */
+  get turnY() {
+    return this.pitchVel / (this.config.pitchRate * TURN_RATE_SCALE);
+  }
+
+  /** Snap the throttle lever to zero (all stop). The ship then glides to a halt. */
+  cutThrottle() {
+    this.throttleSetting = 0;
   }
 
   get isBoosting() {
