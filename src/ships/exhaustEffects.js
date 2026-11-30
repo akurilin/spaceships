@@ -478,6 +478,14 @@ export class EngineRibbonTrail {
   }
 
   /**
+   * Move the whole history by a world offset (hyperspeed push), so the contrail reflects only
+   * regular flight motion instead of stretching thousands of units back along the jump.
+   */
+  shift(delta) {
+    for (let i = 0; i < this.points.length; i++) this.points[i].add(delta);
+  }
+
+  /**
    * @param worldPos  nozzle anchor position in world space
    * @param aftDir    nozzle thrust axis in world space (unit vector pointing out the back)
    */

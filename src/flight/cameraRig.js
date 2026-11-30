@@ -94,7 +94,16 @@ export class CameraRig {
     this.zoomOffset = THREE.MathUtils.clamp(this.zoomOffset + step, MIN_ZOOM_OFFSET, MAX_ZOOM_OFFSET);
   }
 
-  update(dt, time, flight, isBoosting = false, baseFov = 58, warpState = null) {
+  /**
+   * Translate the camera's smoothed state by a world offset, so a frame-level jump of the ship
+   * (hyperspeed push) carries the camera along instead of being chased with follow lag.
+   */
+  shiftFrame(delta) {
+    this.currentPos.add(delta);
+    this.currentLook.add(delta);
+  }
+
+  update(dt, time, flight, isBoosting = false, baseFov = 58, warpState = null, hyperState = null) {
     const aspect = this.camera.aspect || 1.6;
     // Automatically pull back slightly on portrait phones so wide wings never clip!
     const portraitFactor = aspect < 1.0 ? THREE.MathUtils.clamp((1.0 - aspect) * 1.45, 0, 0.72) : 0;
@@ -136,8 +145,13 @@ export class CameraRig {
 
       const warpActive = Boolean(warpState && warpState.active);
       const warpFovKick = warpActive ? warpState.fovKick || 0 : 0;
-      const warpShake = warpActive ? warpState.shake || 0 : 0;
-      const boostPull = (isBoosting ? 2.8 : 0) + (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0);
+      const hyperActive = Boolean(hyperState && hyperState.active);
+      const hyperFovKick = hyperActive ? hyperState.fovKick : 0;
+      const warpShake = (warpActive ? warpState.shake || 0 : 0) + (hyperActive ? hyperState.shake : 0);
+      const boostPull =
+        (isBoosting ? 2.8 : 0) +
+        (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0) +
+        (hyperActive ? hyperState.pullBack : 0);
       const followDist = Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull);
       const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
@@ -179,8 +193,12 @@ export class CameraRig {
 
       this._desiredUp.copy(this._shipUp);
 
-      const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9 + warpFovKick;
-      const fovRate = warpActive ? (warpState.fovSettleRate ?? 6.0) : 4.5;
+      const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9 + warpFovKick + hyperFovKick;
+      const fovRate = warpActive
+        ? (warpState.fovSettleRate ?? 6.0)
+        : hyperActive
+          ? hyperState.fovSettleRate
+          : 4.5;
       this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-fovRate * dt));
     }
 

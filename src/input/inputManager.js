@@ -19,6 +19,7 @@ const KEYS_STEER_DOWN = ['ArrowDown'];
 const KEYS_ROLL_LEFT = ['KeyQ'];
 const KEYS_ROLL_RIGHT = ['KeyE'];
 const KEY_ALL_STOP = 'KeyX';
+const KEYS_HYPERSPEED = ['ShiftLeft', 'ShiftRight']; // hold to charge & sustain hyperspeed
 
 export class InputManager {
   constructor({
@@ -382,7 +383,8 @@ export class InputManager {
     const strafe = axis(KEYS_STRAFE_LEFT, KEYS_STRAFE_RIGHT);
     // +1 = E (roll right / clockwise), -1 = Q (roll left)
     const roll = axis(KEYS_ROLL_LEFT, KEYS_ROLL_RIGHT);
+    const hyperspeed = KEYS_HYPERSPEED.some((k) => this.keys.has(k));
 
-    return { steerX, steerY, throttle, strafe, roll };
+    return { steerX, steerY, throttle, strafe, roll, hyperspeed };
   }
 }

@@ -364,6 +364,13 @@ export class FlightController {
     this.throttleSetting = 0;
   }
 
+  /** Snap the lever to max and the ship to its top regular speed (e.g. dropping out of hyperspeed with W held). */
+  engageFullThrottle() {
+    this.throttleSetting = 1;
+    this.throttleNorm = 1;
+    this.speed = Math.max(this.speed, this.config.boostSpeed);
+  }
+
   get isBoosting() {
     return this.throttleSetting > BOOST_THRESHOLD;
   }

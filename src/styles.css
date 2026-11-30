@@ -402,6 +402,35 @@ body {
   white-space: nowrap;
 }
 
+/* Hyperspeed status tag next to the sector name: pulses while charging, solid while engaged */
+.hud-hyper {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.hud-hyper.charging,
+.hud-hyper.engaged {
+  display: inline;
+}
+
+.hud-hyper.charging {
+  animation: hud-hyper-pulse 0.4s ease-in-out infinite alternate;
+}
+
+.hud-hyper.engaged {
+  color: #fff3a1;
+  text-shadow: 0 0 8px var(--accent);
+}
+
+@keyframes hud-hyper-pulse {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
 .speed-row {
   display: flex;
   align-items: center;

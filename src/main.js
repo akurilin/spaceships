@@ -35,6 +35,12 @@ import {
   WARP_PEAK_FOV_KICK,
   WARP_CAMERA_PULLBACK
 } from './flight/warpArrival.js';
+import {
+  HyperspeedDrive,
+  HYPERSPEED_PHASE,
+  HYPERSPEED_CHARGE_TIME,
+  HYPERSPEED_DROP_TIME
+} from './flight/hyperspeed.js';
 import { GhostCameraController } from './flight/ghostCamera.js';
 import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
@@ -266,12 +272,30 @@ const flight = new FlightController(SHIP_ROSTER[0].handling);
 const cameraRig = new CameraRig(camera);
 const warpArrival = new WarpArrivalEffect(scene, { duration: settings.warpDuration });
 const sound = new SoundEngine({ enabled: settings.audio });
+const hyperspeed = new HyperspeedDrive(scene);
+
+// HUD tag text per hyperspeed phase (CSS class = phase name); empty = hidden
+const HYPER_HUD_LABELS = {
+  [HYPERSPEED_PHASE.IDLE]: '',
+  [HYPERSPEED_PHASE.CHARGING]: '// HYPER CHARGING',
+  [HYPERSPEED_PHASE.ENGAGED]: '// HYPERSPEED',
+  [HYPERSPEED_PHASE.RELEASING]: ''
+};
+let lastHyperHudPhase = HYPERSPEED_PHASE.IDLE;
+
+/** Drop out of hyperspeed instantly (map/ship change, leaving flight). */
+function resetHyperspeed() {
+  hyperspeed.reset();
+  sound.stopHyperspeed();
+}
 
 const _tmpWorldPos = new THREE.Vector3();
 const _tmpAftDir = new THREE.Vector3();
 const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
 
 function armWarpArrival() {
+  resetHyperspeed();
+  hyperspeed.setAccent(currentSector.accent, activeShip?.config?.trailColor);
   const active = warpArrival.trigger(flight, currentSector.accent, activeShip?.config?.trailColor, {
     duration: settings.warpDuration
   });
@@ -321,6 +345,7 @@ const hudSectorEl = document.getElementById('hud-sector');
 const hudSectorDotEl = document.getElementById('hud-sector-dot');
 const hudSpeedEl = document.getElementById('hud-speed');
 const hudThrottleFillEl = document.getElementById('hud-throttle-fill');
+const hudHyperEl = document.getElementById('hud-hyper');
 const flightReticleEl = document.getElementById('flight-reticle');
 const captureHintEl = document.getElementById('capture-hint');
 const RETICLE_AIM_RADIUS_PX = 120;
@@ -1190,6 +1215,7 @@ function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
     sc.setVisible(false);
   }
   warpArrival.reset(activeShip?.group);
+  resetHyperspeed();
   if (environment) environment.root.visible = false;
   if (skybox) skybox.mesh.visible = false;
   if (activeShip) activeShip.group.visible = false;
@@ -1359,6 +1385,7 @@ async function enterDevView(
 
   // Hide space world, player flight ship & all other developer visualizers
   warpArrival.reset(activeShip?.group);
+  resetHyperspeed();
   if (environment) environment.root.visible = false;
   if (activeShip) activeShip.group.visible = false;
   setTrailsVisible(false);
@@ -1648,6 +1675,7 @@ if (import.meta.env.DEV) {
     flight,
     cameraRig,
     warpArrival,
+    hyperspeed,
     perf,
     getShip: () => activeShip,
     getTrails: () => activeTrails,
@@ -1725,6 +1753,30 @@ function animate() {
       flightInput = _warpInput;
     }
 
+    // Hyperspeed pushes the ship directly; camera & contrails ride along in the same moving frame
+    const hyperState = hyperspeed.update(dt, {
+      held: rawInput.hyperspeed,
+      throttleInput: rawInput.throttle,
+      blocked: warpState.active,
+      flight,
+      bodies: environment.celestials
+    });
+    if (hyperState.extraSpeed > 0) {
+      cameraRig.shiftFrame(hyperState.delta);
+      for (const item of activeTrails) item.trail.shift(hyperState.delta);
+    }
+    const hyperEvents = hyperState.events;
+    if (hyperEvents.chargeStarted) sound.startHyperspeedCharge(HYPERSPEED_CHARGE_TIME);
+    if (hyperEvents.chargeCancelled) sound.cancelHyperspeedCharge();
+    if (hyperEvents.engaged) sound.playHyperspeedEngage();
+    if (hyperEvents.released) sound.playHyperspeedRelease(HYPERSPEED_DROP_TIME);
+    sound.updateHyperspeed(hyperState.level);
+    if (hyperState.phase !== lastHyperHudPhase) {
+      hudHyperEl.className = `hud-hyper ${hyperState.phase}`;
+      hudHyperEl.textContent = HYPER_HUD_LABELS[hyperState.phase];
+      lastHyperHudPhase = hyperState.phase;
+    }
+
     environment.update(dt, flight.position);
     const activeCollider = activeShip.getActiveCollider();
     const collisionResolver =
@@ -1737,18 +1789,18 @@ function animate() {
       cameraRig.triggerImpact(impact.intensity, impact.normal);
       sound.playShieldImpact(impact.intensity);
     }
-    cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov, warpState);
+    cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov, warpState, hyperState);
 
     // Update HUD telemetry & subtle dynamic reticle
-    const displayKnots = Math.round((flight.speed + warpState.extraSpeed) * 10);
-    const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost);
+    const displayKnots = Math.round((flight.speed + warpState.extraSpeed + hyperState.extraSpeed) * 10);
+    const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost, hyperState.throttleBoost);
     hudSpeedEl.textContent = String(displayKnots);
     hudThrottleFillEl.style.width = `${Math.round(visualThrottle * 100)}%`;
 
     const aim = inputManager.getMouseAim();
     const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
     const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
-    const rScale = flight.isBoosting || warpState.active ? 1.18 : 1.0;
+    const rScale = flight.isBoosting || warpState.active || hyperState.active ? 1.18 : 1.0;
     captureHintEl.classList.toggle('visible', !isMobile && !aim);
     flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { StreakTunnel } from './streakTunnel.js';
 
 // Single source of truth for warp-in tuning. Durations drive *timing*; the peak values below drive
 // *strength* at t = 0. main.js / cameraRig.js / soundEngine.js / settings.js import these instead of
@@ -18,6 +19,8 @@ export const WARP_CAMERA_PULLBACK = 6.5; // Extra chase distance at t = 0, scale
 
 const WARP_DIST_PER_SEC = 215; // Keeps peak emergence velocity (~860 u/s) consistent across any duration
 const STREAK_COUNT = 128;
+const STREAK_SEED = 7717;
+const WARP_STREAK_RUSH_SPEED = 225.0; // Local units/s the streak field slides backward
 
 // Frame multipliers returned whenever no warp is running
 const IDLE_WARP_STATE = Object.freeze({
@@ -31,17 +34,6 @@ const IDLE_WARP_STATE = Object.freeze({
   inputScale: 1.0,
   skipCollision: false
 });
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Self-contained 3D Warp-In Arrival VFX & C²-smooth relativistic deceleration controller.
@@ -65,7 +57,6 @@ export class WarpArrivalEffect {
     this.root.visible = false;
     this.scene.add(this.root);
 
-    this._dummy = new THREE.Object3D();
     this._quat = new THREE.Quaternion();
     this._zAxis = new THREE.Vector3(0, 0, -1);
 
@@ -80,68 +71,7 @@ export class WarpArrivalEffect {
 
   _buildStreaks() {
     // Elongated additive star-streak tunnel rushing past the ship during warp exit
-    const geo = new THREE.PlaneGeometry(0.16, 1.0);
-    geo.rotateX(Math.PI / 2); // Align length along Z axis
-
-    this.streakMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColorCore: { value: new THREE.Color(0xfff5de) },
-        uColorEdge: { value: new THREE.Color(0x6cd8ff) },
-        uOpacity: { value: 0.0 }
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          vec4 mvPos = vec4(position, 1.0);
-          #ifdef USE_INSTANCING
-            mvPos = instanceMatrix * mvPos;
-          #endif
-          gl_Position = projectionMatrix * modelViewMatrix * mvPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision mediump float;
-        varying vec2 vUv;
-        uniform vec3 uColorCore;
-        uniform vec3 uColorEdge;
-        uniform float uOpacity;
-        void main() {
-          // Soft tapered laser-line profile along both length (vUv.y) and width (vUv.x)
-          float across = 1.0 - abs(vUv.x * 2.0 - 1.0);
-          float along = sin(vUv.y * 3.14159265);
-          float core = pow(max(across, 0.0), 1.8) * pow(max(along, 0.0), 0.75);
-          vec3 col = mix(uColorEdge, uColorCore, pow(max(across, 0.0), 2.5));
-          gl_FragColor = vec4(col * 1.45, core * uOpacity);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      fog: false
-    });
-
-    this.streakMesh = new THREE.InstancedMesh(geo, this.streakMat, STREAK_COUNT);
-    this.streakMesh.frustumCulled = false;
-    this.streakGroup = new THREE.Group();
-    this.streakGroup.add(this.streakMesh);
-    this.root.add(this.streakGroup);
-
-    const rng = mulberry32(7717);
-    this.streaks = [];
-    for (let i = 0; i < STREAK_COUNT; i++) {
-      const angle = rng() * Math.PI * 2;
-      const radius = 6.5 + Math.pow(rng(), 0.75) * 38.0;
-      this.streaks.push({
-        angle,
-        radius,
-        zBase: (rng() - 0.5) * 160 - 24,
-        speedMult: 0.75 + rng() * 0.75,
-        lenMult: 0.65 + rng() * 0.95,
-        widthMult: 0.7 + rng() * 1.1
-      });
-    }
+    this.streakTunnel = new StreakTunnel(this.root, { count: STREAK_COUNT, seed: STREAK_SEED });
   }
 
   _buildApertureRing() {
@@ -230,7 +160,7 @@ export class WarpArrivalEffect {
     }
     this.accentColor.lerp(new THREE.Color(0xfff2d6), 0.25);
 
-    this.streakMat.uniforms.uColorEdge.value.copy(this.accentColor);
+    this.streakTunnel.setEdgeColor(this.accentColor);
     this.apertureMat.uniforms.uColorOuter.value.copy(this.accentColor);
 
     // Place emergence shockwave behind the final spawn point
@@ -308,32 +238,13 @@ export class WarpArrivalEffect {
   _updateVisuals(t, shipPos) {
     const inv = 1 - t;
 
-    // Orient & center star-streak tunnel around the ship
-    this.streakGroup.position.copy(shipPos);
-    this.streakGroup.quaternion.copy(this._quat);
-
     // Streaks stay fast and wrap seamlessly over any duration, contracting into pinpoint light as t -> 1
-    const streakLenScale = 4.0 + Math.pow(inv, 1.55) * 62.0;
-    const rushShift = this.elapsed * 225.0;
-    const span = 160.0;
-    this.streakMat.uniforms.uOpacity.value = Math.pow(inv, 1.1) * 0.92;
-
-    for (let i = 0; i < STREAK_COUNT; i++) {
-      const s = this.streaks[i];
-      // Wrap continuously backward past the camera (+Z in local frame since forward is -Z)
-      const rawZ = s.zBase + rushShift * s.speedMult;
-      const z = ((((rawZ + 95) % span) + span) % span) - 95;
-
-      const x = Math.cos(s.angle) * s.radius;
-      const y = Math.sin(s.angle) * s.radius;
-      this._dummy.position.set(x, y, z);
-      // Orient plane outward from center axis so every radial streak faces the camera cleanly!
-      this._dummy.rotation.set(0, 0, s.angle + Math.PI * 0.5);
-      this._dummy.scale.set(s.widthMult * (0.7 + inv * 0.6), 1.0, streakLenScale * s.lenMult);
-      this._dummy.updateMatrix();
-      this.streakMesh.setMatrixAt(i, this._dummy.matrix);
-    }
-    this.streakMesh.instanceMatrix.needsUpdate = true;
+    this.streakTunnel.update(shipPos, this._quat, {
+      travel: this.elapsed * WARP_STREAK_RUSH_SPEED,
+      lengthScale: 4.0 + Math.pow(inv, 1.55) * 62.0,
+      widthScale: 0.7 + inv * 0.6,
+      opacity: Math.pow(inv, 1.1) * 0.92
+    });
 
     this.apertureMat.uniforms.uProgress.value = t;
   }
