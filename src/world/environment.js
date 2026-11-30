@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { disposeGroupResources } from '../rendering/disposeGroupResources.js';
 import {
   createPlanetTexture,
   createNebulaCloudTexture,
@@ -951,9 +952,8 @@ export class SpaceEnvironment {
   }
 
   _clearGroup(group) {
-    while (group.children.length > 0) {
-      group.remove(group.children[0]);
-    }
+    disposeGroupResources(group);
+    group.clear();
   }
 
   update(dt, playerPos) {

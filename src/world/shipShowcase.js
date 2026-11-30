@@ -553,6 +553,11 @@ export class ShipShowcaseEnvironment {
     if (this.keyLight) this.keyLight.castShadow = enabled;
   }
 
+  getRotationAngle() {
+    // The bays spin in sync. One revolution is enough to reproduce a paused pose.
+    return this.bays[0].turntable.rotation.y % (2 * Math.PI);
+  }
+
   setRotationAngle(angleRad) {
     for (const bay of this.bays) {
       bay.turntable.rotation.y = angleRad;

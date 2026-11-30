@@ -121,6 +121,8 @@ export class DynamicLightingRig {
   }
 
   applySector(sector) {
+    // The lights and reflection probe depend only on the sector's fixed palette.
+    if (this.sector === sector) return;
     this.sector = sector;
     this.sunDir.set(...sector.sky.sunDir).normalize();
 

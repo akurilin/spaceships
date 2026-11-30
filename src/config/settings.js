@@ -221,18 +221,22 @@ export function parseSettingsFromUrl(search = window.location.search) {
   };
 }
 
+// 4 decimals of a radian is ~0.006°, far below a visible pose difference,
+// and keeps shared links short (e.g. rotY=0.6512 instead of 0.6512320000022651).
+const ROTATION_URL_DECIMALS = 4;
+
 /**
  * Serializes active settings into a clean URL query string (omitting defaults where clean,
  * while always including mode/map/ship when outside the default menu view for easy sharing/testing).
  */
-export function buildUrlFromSettings(settings, { includeCamera = null, includeLook = null } = {}) {
+export function buildUrlFromSettings(settings, { includeCamera = null, includeLook = null, fixedRotation = settings.rotY } = {}) {
   const params = new URLSearchParams();
 
   const includeCore = settings.mode !== 'menu';
   if (includeCore || settings.mode !== DEFAULT_SETTINGS.mode) {
     params.set('mode', settings.mode);
   }
-  if (settings.mode !== 'shipview' && (includeCore || settings.map !== DEFAULT_SETTINGS.map)) {
+  if (settings.mode === 'flight' || settings.map !== DEFAULT_SETTINGS.map) {
     params.set('map', settings.map);
   }
   if (includeCore || settings.ship !== DEFAULT_SETTINGS.ship) {
@@ -254,6 +258,7 @@ export function buildUrlFromSettings(settings, { includeCamera = null, includeLo
 
   if (settings.mode === 'shipview') {
     if (settings.rotate !== DEFAULT_SETTINGS.rotate) params.set('rotate', settings.rotate ? '1' : '0');
+    if (!settings.rotate && fixedRotation != null) params.set('rotY', String(Number(fixedRotation.toFixed(ROTATION_URL_DECIMALS))));
     if (Math.abs(settings.rotSpeed - DEFAULT_SETTINGS.rotSpeed) > 0.01) {
       params.set('rotSpeed', Number(settings.rotSpeed).toFixed(2).replace(/\.?0+$/, ''));
     }

@@ -24,6 +24,7 @@ import { GhostCameraController } from './flight/ghostCamera.js';
 import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { PerfOverlay } from './debug/perfOverlay.js';
+import { disposeGroupResources } from './rendering/disposeGroupResources.js';
 
 // Dark gothic grade: desaturated, crushed blacks, cold shadows / bone-tinted highlights,
 // heavy vignette and film grain. Applied after bloom so every sector shares the mood.
@@ -328,8 +329,16 @@ function applyAccentColor(hex) {
   document.documentElement.style.setProperty('--accent-rgb', hexToRgbString(muted));
 }
 
+function buildCurrentUrl(options) {
+  // A pilot can stop the turntable at a different angle from the original link.
+  const fixedRotation = appMode === 'shipview' && !settings.rotate
+    ? shipShowcase.getRotationAngle()
+    : settings.rotY;
+  return buildUrlFromSettings(settings, { ...options, fixedRotation });
+}
+
 function syncUrlFromState() {
-  const nextUrl = buildUrlFromSettings(settings);
+  const nextUrl = buildCurrentUrl();
   if (window.location.href !== nextUrl) {
     try {
       window.history.replaceState(null, '', nextUrl);
@@ -350,7 +359,7 @@ function updateSettingsUrlPreview() {
       includeLook: [target.x, target.y, target.z]
     };
   }
-  settingsUrlPreview.value = buildUrlFromSettings(settings, opts);
+  settingsUrlPreview.value = buildCurrentUrl(opts);
 }
 
 // ======================== VISUAL PIPELINE & LIGHTING SYNC ========================
@@ -443,6 +452,7 @@ function mountShip(shipId) {
 
   if (activeShip) {
     scene.remove(activeShip.group);
+    disposeGroupResources(activeShip.group);
   }
   for (const item of activeTrails) {
     item.trail.dispose();
@@ -523,10 +533,6 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
     await loadingScreen.hide(90);
   } else {
     if (skybox) skybox.applySector(currentSector);
-    if (environment && appMode === 'flight') {
-      environment.applySector(currentSector);
-      loadedEnvironmentSectorId = currentSector.id;
-    }
     syncVisualPipeline();
   }
 
@@ -738,8 +744,12 @@ function applyAllSettings({ syncUrl = false } = {}) {
   btnTouchToggle.classList.toggle('active', settings.touchControls === 'on');
 
   // Audio
-  sound.enabled = settings.audio;
-  sound.setMuted(!settings.audio);
+  // Only an audio setting change should override the pilot's HUD mute.
+  if (sound.enabled !== settings.audio) {
+    sound.enabled = settings.audio;
+    sound.setMuted(!settings.audio);
+    if (sound.enabled) sound.init();
+  }
   btnMute.classList.toggle('hidden', !settings.audio);
   iconSoundOn.classList.toggle('hidden', sound.muted);
   iconSoundOff.classList.toggle('hidden', !sound.muted);
@@ -806,7 +816,6 @@ setTouch.addEventListener('change', () => {
 });
 setAudio.addEventListener('change', () => {
   settings.audio = setAudio.checked;
-  if (settings.audio) sound.init();
   applyAllSettings({ syncUrl: true });
 });
 setBloom.addEventListener('change', () => {
@@ -1250,7 +1259,7 @@ const runtimeApi = {
     sector: currentSector.id,
     ship: appMode === 'shipview' ? activeShowcaseShipId : currentShipId,
     cameraPos: camera.position.toArray().map((n) => Number(n.toFixed(3))),
-    url: buildUrlFromSettings(settings)
+    url: buildCurrentUrl()
   }),
   enterMenu: () => enterMenu({ syncUrl: true }),
   enterFlight: () => enterFlight({ syncUrl: true, captureMouse: false, announce: false }),
