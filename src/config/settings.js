@@ -1,4 +1,4 @@
-import { SECTORS } from './sectors.js';
+import { MAPS } from './maps.js';
 import { SHIP_ROSTER } from '../ships/shipBuilder.js';
 
 /**
@@ -29,7 +29,7 @@ const MODE_ALIASES = {
 
 export const DEFAULT_SETTINGS = {
   mode: 'menu',
-  map: SECTORS[0].id,
+  map: MAPS[0].id,
   ship: SHIP_ROSTER[0].id,
   // Gameplay / Controls
   invertY: false,
@@ -43,6 +43,9 @@ export const DEFAULT_SETTINGS = {
   shadows: true,
   perf: false,
   hud: true,
+  // Performance optimizations (set merge=0 / bake=0 in URL to inspect live unmerged/unbaked assets)
+  mergeMeshes: true,
+  bakeShaders: true,
   // Ship View options
   rotate: true,
   rotSpeed: 0.38,
@@ -81,20 +84,22 @@ function parseVec3(raw) {
   return [parts[0], parts[1], parts[2]];
 }
 
-export function resolveSectorIndex(raw) {
+export function resolveMapIndex(raw) {
   if (raw == null || raw === '') return 0;
   const str = String(raw).trim().toLowerCase();
   if (/^\d+$/.test(str)) {
     const idx = Number(str);
-    if (idx >= 0 && idx < SECTORS.length) return idx;
+    if (idx >= 0 && idx < MAPS.length) return idx;
   }
-  const exact = SECTORS.findIndex((s) => s.id.toLowerCase() === str || s.name.toLowerCase() === str);
+  const exact = MAPS.findIndex((m) => m.id.toLowerCase() === str || m.name.toLowerCase() === str);
   if (exact !== -1) return exact;
-  const partial = SECTORS.findIndex(
-    (s) => s.id.toLowerCase().includes(str) || s.name.toLowerCase().includes(str)
+  const partial = MAPS.findIndex(
+    (m) => m.id.toLowerCase().includes(str) || m.name.toLowerCase().includes(str)
   );
   return partial !== -1 ? partial : 0;
 }
+
+export const resolveSectorIndex = resolveMapIndex;
 
 export function resolveShipId(raw) {
   if (raw == null || raw === '') return SHIP_ROSTER[0].id;
@@ -139,8 +144,8 @@ export function parseSettingsFromUrl(search = window.location.search) {
   }
 
   const rawMap = get('map', 'sector');
-  const sectorIdx = resolveSectorIndex(rawMap);
-  settings.map = SECTORS[sectorIdx].id;
+  const mapIdx = resolveMapIndex(rawMap);
+  settings.map = MAPS[mapIdx].id;
 
   const rawShip = get('ship', 'craft');
   let shipExplicit = false;
@@ -168,6 +173,8 @@ export function parseSettingsFromUrl(search = window.location.search) {
   settings.shadows = parseBool(get('shadows', 'shadow'), DEFAULT_SETTINGS.shadows);
   settings.perf = parseBool(get('perf', 'fps', 'stats'), DEFAULT_SETTINGS.perf);
   settings.hud = parseBool(get('hud', 'ui'), DEFAULT_SETTINGS.hud);
+  settings.mergeMeshes = parseBool(get('merge', 'mergeMeshes'), DEFAULT_SETTINGS.mergeMeshes);
+  settings.bakeShaders = parseBool(get('bake', 'bakeShaders'), DEFAULT_SETTINGS.bakeShaders);
 
   // Ship View specific
   settings.rotate = parseBool(get('rotate', 'spin'), DEFAULT_SETTINGS.rotate);
@@ -255,6 +262,8 @@ export function buildUrlFromSettings(settings, { includeCamera = null, includeLo
   if (settings.shadows !== DEFAULT_SETTINGS.shadows) params.set('shadows', settings.shadows ? '1' : '0');
   if (settings.perf !== DEFAULT_SETTINGS.perf) params.set('perf', settings.perf ? '1' : '0');
   if (settings.hud !== DEFAULT_SETTINGS.hud) params.set('hud', settings.hud ? '1' : '0');
+  if (settings.mergeMeshes !== DEFAULT_SETTINGS.mergeMeshes) params.set('merge', settings.mergeMeshes ? '1' : '0');
+  if (settings.bakeShaders !== DEFAULT_SETTINGS.bakeShaders) params.set('bake', settings.bakeShaders ? '1' : '0');
 
   if (settings.mode === 'shipview') {
     if (settings.rotate !== DEFAULT_SETTINGS.rotate) params.set('rotate', settings.rotate ? '1' : '0');

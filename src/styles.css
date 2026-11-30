@@ -1539,7 +1539,7 @@ body {
 
 .menu-map-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
 
@@ -1569,6 +1569,7 @@ body {
 .map-card-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   width: 100%;
   font-family: var(--font-display);
@@ -1578,12 +1579,46 @@ body {
   color: var(--bone);
 }
 
+.map-card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.map-card-tag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  padding: 2px 6px;
+  border-radius: 2px;
+  color: rgba(217, 209, 193, 0.65);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(217, 209, 193, 0.12);
+  flex-shrink: 0;
+}
+
+.menu-map-grid .sector-pill.active .map-card-tag {
+  color: var(--bone);
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.18);
+}
+
 .map-card-sub {
   font-family: var(--font-body);
   font-size: 12.5px;
   font-weight: 400;
   letter-spacing: 0.02em;
   text-transform: none;
+  color: var(--text-muted);
+}
+
+.map-desc {
+  margin-top: 2px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.4;
   color: var(--text-muted);
 }
 

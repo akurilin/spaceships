@@ -53,6 +53,36 @@ export class CameraRig {
     this.mode = mode;
   }
 
+  /** Immediately snaps the chase camera cleanly behind the ship's current spawn pose. */
+  snapToFlight(flight, baseFov = 58) {
+    const aspect = this.camera.aspect || 1.6;
+    const portraitFactor = aspect < 1.0 ? THREE.MathUtils.clamp((1.0 - aspect) * 1.45, 0, 0.72) : 0;
+
+    this._shipForward.set(0, 0, -1).applyQuaternion(flight.bodyQuaternion);
+    this._shipUp.set(0, 1, 0).applyQuaternion(flight.bodyQuaternion);
+
+    const followDist = Math.max(6.5, 15.8 + this.zoomOffset + portraitFactor * 13.0);
+    const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
+
+    this.smoothZoomOffset = this.zoomOffset;
+    this.currentPos
+      .copy(flight.position)
+      .addScaledVector(this._shipForward, -followDist)
+      .addScaledVector(this._shipUp, followHeight);
+    this.currentLook
+      .copy(flight.position)
+      .addScaledVector(this._shipForward, 34)
+      .addScaledVector(this._shipUp, 1.4);
+    this.currentUp.copy(this._shipUp);
+    this.currentFov = baseFov + portraitFactor * 9;
+
+    this.camera.position.copy(this.currentPos);
+    this.camera.up.copy(this.currentUp);
+    this.camera.lookAt(this.currentLook);
+    this.camera.fov = this.currentFov;
+    this.camera.updateProjectionMatrix();
+  }
+
   addHangarOrbit(deltaX) {
     this.userOrbitOffset += deltaX * 0.008;
   }

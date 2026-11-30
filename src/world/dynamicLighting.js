@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 /**
  * Generates a physically grounded, dark-space directional PMREM environment map
- * tailored to the current sector's actual nebula & sun palette (replacing a bright
+ * tailored to the current map's actual nebula, sun & planetshine palette (replacing a bright
  * white studio RoomEnvironment so metallic hulls reflect real space darkness + nebula color!).
  */
 function buildSectorEnvironmentMap(renderer, sector) {
@@ -13,6 +13,11 @@ function buildSectorEnvironmentMap(renderer, sector) {
   const midCol = new THREE.Color(sector.sky.midColor);
   const warmCol = new THREE.Color(sector.sky.nebulaWarm);
   const sunCol = new THREE.Color(sector.sky.sunColor);
+  const bounceCol = new THREE.Color(sector.lights.planetBounceColor ?? sector.lights.hemiSky);
+  const bounceDir = sector.lights.planetBounceDir
+    ? new THREE.Vector3(...sector.lights.planetBounceDir).normalize()
+    : sunDir.clone().negate();
+  const bounceAmt = sector.lights.planetBounceIntensity ? Math.min(1.0, sector.lights.planetBounceIntensity) : 0.0;
 
   // Spherical gradient dome inside reflection probe
   const domeGeo = new THREE.SphereGeometry(20, 32, 24);
@@ -23,7 +28,10 @@ function buildSectorEnvironmentMap(renderer, sector) {
       uMid: { value: midCol },
       uWarm: { value: warmCol },
       uSunCol: { value: sunCol },
-      uSunDir: { value: sunDir }
+      uSunDir: { value: sunDir },
+      uBounceCol: { value: bounceCol },
+      uBounceDir: { value: bounceDir },
+      uBounceAmt: { value: bounceAmt }
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -40,6 +48,9 @@ function buildSectorEnvironmentMap(renderer, sector) {
       uniform vec3 uWarm;
       uniform vec3 uSunCol;
       uniform vec3 uSunDir;
+      uniform vec3 uBounceCol;
+      uniform vec3 uBounceDir;
+      uniform float uBounceAmt;
       void main() {
         vec3 d = normalize(vDir);
         float sunAmt = max(dot(d, normalize(uSunDir)), 0.0001);
@@ -47,6 +58,10 @@ function buildSectorEnvironmentMap(renderer, sector) {
         vec3 col = mix(uDeep * 0.35, uMid * 0.75, band * 0.65);
         col = mix(col, uWarm * 1.15, pow(sunAmt, 2.2) * 0.75);
         col += uSunCol * pow(sunAmt, 18.0) * 3.8;
+        if (uBounceAmt > 0.01) {
+          float pAmt = max(dot(d, normalize(uBounceDir)), 0.0);
+          col += uBounceCol * pow(pAmt, 1.8) * 1.15 * uBounceAmt;
+        }
         gl_FragColor = vec4(col, 1.0);
       }
     `
@@ -69,8 +84,8 @@ function buildSectorEnvironmentMap(renderer, sector) {
  *    tracking the player's ship for crisp self-shadowing across wings, fins, and cockpit struts.
  * 2. Restrained colored world ambient bounce (HemisphereLight + Sector PMREM IBL) so shadowed
  *    sides drop into moody, authentic deep-space contrast rather than flat studio illumination.
- * 3. Dynamic local fly-by PointLights that track nearby glowing Ring Gates and Derelict Station
- *    bays/cores, washing the ship in warm industrial bounce light as you skim past them!
+ * 3. Planetary albedo bounce light (planetshine) when flying in low orbit beside a sunlit planet.
+ * 4. Dynamic local fly-by PointLights that track nearby glowing Derelict Station bays/cores.
  */
 export class DynamicLightingRig {
   constructor(scene, renderer, initialSector, isMobile = false) {
@@ -79,6 +94,7 @@ export class DynamicLightingRig {
     this.isMobile = isMobile;
     this.envRT = null;
     this.sunDir = new THREE.Vector3(0.6, 0.4, -0.7);
+    this._planetBounceDir = new THREE.Vector3(0, -1, 0);
 
     // Enable soft real-time shadows
     renderer.shadowMap.enabled = true;
@@ -105,12 +121,15 @@ export class DynamicLightingRig {
     this.hemiLight = new THREE.HemisphereLight(0x28697a, 0x160b07, 0.34);
     this.scene.add(this.hemiLight);
 
-    // 3. Subtle Secondary Distant Planet/Nebula Rim Bounce (opposite side, low intensity for silhouette)
+    // 3. Secondary Distant Planet/Nebula Rim Bounce (opposite side, low intensity for silhouette)
     this.nebulaBounceLight = new THREE.DirectionalLight(0x2b7585, 0.42);
     this.scene.add(this.nebulaBounceLight);
 
-    // 4. Dynamic Local World Fly-By Lights (Ring Gate conduit & Station core glow!)
+    // 4. Low-Orbit Planetshine Albedo Bounce Light (illuminates ship undersides from nearby giant planets)
+    this.planetBounceLight = new THREE.DirectionalLight(0x4db3cc, 0.0);
+    this.scene.add(this.planetBounceLight);
 
+    // 5. Dynamic Local World Fly-By Light (Station core glow)
     this.stationFlybyLight = new THREE.PointLight(0xffc966, 0, 145, 1.4);
     this.scene.add(this.stationFlybyLight);
 
@@ -121,37 +140,50 @@ export class DynamicLightingRig {
   }
 
   applySector(sector) {
-    // The lights and reflection probe depend only on the sector's fixed palette.
     if (this.sector === sector) return;
     this.sector = sector;
     this.sunDir.set(...sector.sky.sunDir).normalize();
 
     // Strong direct solar key light (creates genuine sunlit vs deep-shadow contrast!)
     this.sunLight.color.setHex(sector.lights.sunColor);
-    this.sunLight.intensity = 4.35;
+    this.sunLight.intensity = sector.lights.sunIntensity ?? 4.35;
 
-    // Restrained colored world ambient hemisphere bounce (deep orbital shadows with readable silhouettes)
+    // Restrained colored world ambient hemisphere bounce
     this.hemiLight.color.setHex(sector.lights.hemiSky);
     this.hemiLight.groundColor.setHex(sector.lights.hemiGround);
-    this.hemiLight.intensity = 0.42;
+    this.hemiLight.intensity = sector.lights.hemiIntensity ?? 0.42;
 
     // Subtle colored opposite-horizon nebula rim bounce for crisp dark-side silhouettes
     this.nebulaBounceLight.position.copy(this.sunDir).multiplyScalar(-180).add(new THREE.Vector3(0, -50, 80));
-    this.nebulaBounceLight.color.setHex(sector.lights.hemiSky);
-    this.nebulaBounceLight.intensity = 0.38;
+    this.nebulaBounceLight.color.setHex(sector.lights.rimColor ?? sector.lights.hemiSky);
+    this.nebulaBounceLight.intensity = sector.lights.rimIntensity ?? 0.38;
 
-    // Local fly-by light colors match sector megastructure accent
+    // Planetary albedo bounce (planetshine) for close-orbit maps
+    if (sector.lights.planetBounceIntensity && sector.lights.planetBounceIntensity > 0) {
+      this._planetBounceDir.set(...(sector.lights.planetBounceDir || [0, -1, 0])).normalize();
+      this.planetBounceLight.position.copy(this._planetBounceDir).multiplyScalar(220);
+      this.planetBounceLight.color.setHex(sector.lights.planetBounceColor ?? sector.lights.hemiSky);
+      this.planetBounceLight.intensity = sector.lights.planetBounceIntensity;
+    } else {
+      this.planetBounceLight.intensity = 0;
+    }
+
+    // Local fly-by light colors match map solar accent
     this.stationFlybyLight.color.setHex(sector.lights.sunColor);
 
-    // Rebuild dark-space directional IBL reflection probe matching this sector's real sky!
+    // Rebuild dark-space directional IBL reflection probe matching this map's real sky!
     if (this.envRT) {
       this.envRT.dispose();
     }
     this.envRT = buildSectorEnvironmentMap(this.renderer, sector);
     if (this.active !== false) {
       this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = 0.36;
+      this.scene.environmentIntensity = 0.38;
     }
+  }
+
+  applyMap(map) {
+    this.applySector(map);
   }
 
   setActive(active) {
@@ -159,10 +191,11 @@ export class DynamicLightingRig {
     this.sunLight.visible = active;
     this.hemiLight.visible = active;
     this.nebulaBounceLight.visible = active;
+    this.planetBounceLight.visible = active;
     this.stationFlybyLight.visible = active;
     if (active && this.envRT) {
       this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = 0.36;
+      this.scene.environmentIntensity = 0.38;
     }
   }
 
@@ -171,8 +204,8 @@ export class DynamicLightingRig {
   }
 
   /**
-   * Updates the real-time ship-following sun shadow frustum and dynamic local
-   * fly-by lights as the ship moves past ring gates and derelict megastructures.
+   * Updates the real-time ship-following sun shadow frustum, dynamic planetshine direction
+   * when orbiting a real world-space planet, and local fly-by lights near derelict stations.
    */
   update(dt, shipPos, environment) {
     // 1. Keep sun shadow frustum tightly centered on the player's ship
@@ -180,7 +213,12 @@ export class DynamicLightingRig {
     this.sunLight.position.copy(shipPos).addScaledVector(this.sunDir, 44);
     this.sunLight.target.updateMatrixWorld();
 
-    // 2. (Ring gates are dead wrecks now — no glowing conduit, so no fly-by bounce light.)
+    // 2. If orbiting a world-space colossal planet, orient planetshine bounce dynamically from it
+    if (environment && environment.primaryWorldPlanet && this.sector?.lights?.planetBounceIntensity) {
+      const pCenter = environment.primaryWorldPlanet.group.position;
+      this._planetBounceDir.subVectors(pCenter, shipPos).normalize();
+      this.planetBounceLight.position.copy(this._planetBounceDir).multiplyScalar(220);
+    }
 
     // 3. Dynamic Derelict Station bay/core fly-by light
     let nearestStationPos = null;

@@ -116,10 +116,11 @@ export class FlightController {
     this.config = { ...handlingConfig };
   }
 
-  resetPosition() {
-    this.position.set(0, 2, 24);
-    this.yaw = 0;
-    this.pitch = 0;
+  resetPosition(spawn = null) {
+    const pos = spawn?.position || [0, 2, 24];
+    this.position.set(pos[0], pos[1], pos[2]);
+    this.yaw = spawn?.yaw || 0;
+    this.pitch = spawn?.pitch || 0;
     this.bank = 0;
     this.smoothSteerX = 0;
     this.smoothSteerY = 0;
@@ -133,9 +134,11 @@ export class FlightController {
     this.rollTimer = 0;
     this.extraRollAngle = 0;
     this._deflectVel.set(0, 0, 0);
-    this.bodyQuaternion.identity();
+    this._euler.set(this.pitch, this.yaw, spawn?.roll || 0, 'YXZ');
+    this.bodyQuaternion.setFromEuler(this._euler);
     this._syncQuaternion();
-    this.velocity.set(0, 0, -this.speed);
+    this._forward.set(0, 0, -1).applyQuaternion(this.bodyQuaternion);
+    this.velocity.copy(this._forward).multiplyScalar(this.speed);
   }
 
   triggerBarrelRoll(dir = 1) {

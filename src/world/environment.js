@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { disposeGroupResources } from '../rendering/disposeGroupResources.js';
+import { mergeStaticMeshes } from '../rendering/mergeStaticMeshes.js';
 import {
   buildMeshColliderData,
   collideSpheresWithMeshInstance,
@@ -7,12 +8,12 @@ import {
   collideSpheresWithDerelictStation
 } from './collision.js';
 import {
-  createPlanetTexture,
   createNebulaCloudTexture,
   createHullPBRSet,
   createAsteroidPBRTextures,
   createGlowSpriteTexture
 } from '../textures/proceduralTextures.js';
+import { createCelestialBody } from './planetBuilder.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -31,144 +32,6 @@ function wrapCoord(val, center, halfSpan) {
   if (d > halfSpan) d -= Math.ceil((d - halfSpan) / span) * span;
   else if (d < -halfSpan) d += Math.ceil((-halfSpan - d) / span) * span;
   return center + d;
-}
-
-/**
- * Custom planet + Fresnel atmospheric halo shader mesh.
- */
-function createPlanetMesh(cfg, sunDirVec) {
-  const group = new THREE.Group();
-  const tex = createPlanetTexture(cfg.baseColor, cfg.secondaryColor, Math.floor(cfg.radius * 7));
-
-  const geo = new THREE.SphereGeometry(cfg.radius, 56, 40);
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uMap: { value: tex },
-      uSunDir: { value: sunDirVec.clone().normalize() },
-      uShadowTint: { value: new THREE.Color(cfg.shadowTint || '#0a1f28') },
-      uAtmoColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') }
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        vUv = uv;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      varying vec2 vUv;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-
-      uniform sampler2D uMap;
-      uniform vec3 uSunDir;
-      uniform vec3 uShadowTint;
-      uniform vec3 uAtmoColor;
-
-      void main() {
-        vec3 n = normalize(vWorldNormal);
-        vec3 v = normalize(cameraPosition - vWorldPos);
-        vec3 l = normalize(uSunDir);
-
-        vec3 albedo = texture2D(uMap, vUv).rgb;
-        float ndl = dot(n, l);
-        float diffuse = smoothstep(-0.22, 0.72, ndl);
-
-        vec3 lit = mix(albedo * 0.16 + uShadowTint * 0.45, albedo * 1.18, diffuse);
-
-        float fresnel = pow(max(1.0 - max(dot(n, v), 0.0), 0.0001), 3.2);
-        float rimLit = smoothstep(-0.35, 0.55, ndl);
-        lit += uAtmoColor * fresnel * (0.28 + 0.85 * rimLit);
-
-        gl_FragColor = vec4(lit, 1.0);
-      }
-    `,
-    fog: false
-  });
-
-  const planet = new THREE.Mesh(geo, mat);
-  group.add(planet);
-
-  const haloGeo = new THREE.SphereGeometry(cfg.radius * 1.075, 40, 32);
-  const haloMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') },
-      uSunDir: { value: sunDirVec.clone().normalize() }
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        vNormal = normalize(mat3(modelMatrix) * normal);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision mediump float;
-      varying vec3 vNormal;
-      varying vec3 vWorldPos;
-      uniform vec3 uColor;
-      uniform vec3 uSunDir;
-      void main() {
-        vec3 n = normalize(vNormal);
-        vec3 v = normalize(cameraPosition - vWorldPos);
-        float rim = pow(max(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 0.0001), 2.8);
-        float sunSide = smoothstep(-0.35, 0.65, dot(n, normalize(uSunDir)));
-        float alpha = rim * (0.2 + 0.55 * sunSide);
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.BackSide,
-    fog: false
-  });
-  group.add(new THREE.Mesh(haloGeo, haloMat));
-
-  if (cfg.hasRings) {
-    const ringGeo = new THREE.RingGeometry(cfg.radius * 1.32, cfg.radius * 2.08, 96);
-    const ringMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(cfg.ringColor || '#f2c16b') }
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vPos;
-        void main() {
-          vPos = position.xy;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision mediump float;
-        varying vec2 vPos;
-        uniform vec3 uColor;
-        void main() {
-          float r = length(vPos);
-          float bands = 0.5 + 0.35 * sin(r * 0.48) + 0.15 * cos(r * 1.35);
-          gl_FragColor = vec4(uColor, clamp(bands, 0.0, 1.0) * 0.36);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: false
-    });
-    const rings = new THREE.Mesh(ringGeo, ringMat);
-    rings.rotation.x = Math.PI * 0.41;
-    rings.rotation.y = 0.24;
-    group.add(rings);
-  }
-
-  return { group, planet };
 }
 
 /**
@@ -355,7 +218,7 @@ const GATE_DRIFT_SPEED = 0.35;
  * a fractured, powered-down megastructure drifting as debris. No lights, no energy track,
  * missing clamps and ribs, twisted modules, torn girders at the break.
  */
-function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 1) {
+function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 1, { mergeMeshes = true } = {}) {
   const gate = new THREE.Group();
   // Small deterministic LCG so each wreck is different but stable between sector loads
   let state = (seed * 2654435761) >>> 0;
@@ -517,6 +380,10 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
     spires: spireColliders
   };
 
+  if (mergeMeshes) {
+    mergeStaticMeshes(gate, { namePrefix: `ringGate_${seed}` });
+  }
+
   return { group: gate, radius, collider };
 }
 
@@ -524,7 +391,7 @@ function createHyperRingGate(hullMat, darkMat, gunmetalMat, radius = 44, seed = 
  * Builds a HYPERREALISTIC Colossal Derelict Spinal Vessel / Orbital Engine Tower
  * directly inspired by HX_MzdjWIAAZl2i.jpg, HX_MzdTWYAI3T59.jpg & HX_MzeCW8AAgpeC.jpg!
  */
-function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accentHex) {
+function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accentHex, { mergeMeshes = true } = {}) {
   const wreck = new THREE.Group();
   const warmMat = new THREE.MeshBasicMaterial({ color: 0xffd066 });
   const accentGlowMat = new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide });
@@ -684,21 +551,34 @@ function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accentHex) {
     dishRadius: 19
   };
 
+  if (mergeMeshes) {
+    mergeStaticMeshes(wreck, { namePrefix: 'derelict' });
+  }
+
   return wreck;
 }
 
 export class SpaceEnvironment {
-  constructor(scene, initialSector) {
+  constructor(scene, initialSector, { renderer = null, isMobile = false, mergeMeshes = true, bakeShaders = true } = {}) {
     this.scene = scene;
+    this.renderer = renderer;
+    this.isMobile = isMobile;
+    this.mergeMeshes = mergeMeshes;
+    this.bakeShaders = bakeShaders;
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
     this.sector = initialSector;
+    this.celestials = [];
+    this.primaryWorldPlanet = null;
     this.gates = [];
     this.derelicts = [];
     this.asteroidGroups = []; // 3 high-poly organic asteroid variants!
     this.debrisGroups = []; // 2 detailed wreckage variants!
     this.cloudSprites = [];
+    this.activeAsteroidDensity = 1.0;
+    this.activeDebrisDensity = 1.0;
+    this.activeCloudDensity = 1.0;
     this.celestialGroup = new THREE.Group();
     this.megaGroup = new THREE.Group();
     this.root.add(this.celestialGroup);
@@ -706,6 +586,7 @@ export class SpaceEnvironment {
 
     this._worldSpheres = [];
     this._shipBroadCenter = new THREE.Vector3();
+    this._planetRadial = new THREE.Vector3();
 
     this.cloudTex = createNebulaCloudTexture(303);
     this.dustTex = createGlowSpriteTexture(false);
@@ -933,23 +814,60 @@ export class SpaceEnvironment {
 
   applySector(sector) {
     this.sector = sector;
+    const layout = sector.layout || {};
 
+    for (const c of this.celestials) {
+      c.obj?.dispose?.();
+    }
     this._clearGroup(this.celestialGroup);
     this._clearGroup(this.megaGroup);
+    this.celestials.length = 0;
+    this.primaryWorldPlanet = null;
     this.gates.length = 0;
     this.derelicts.length = 0;
 
     const sunDir = new THREE.Vector3(...sector.sky.sunDir).normalize();
 
-    this.heroPlanetAnchor = new THREE.Vector3(...sector.heroPlanet.position);
-    this.heroPlanetObj = createPlanetMesh(sector.heroPlanet, sunDir);
-    this.heroPlanetObj.group.position.copy(this.heroPlanetAnchor);
-    this.celestialGroup.add(this.heroPlanetObj.group);
+    // Build all celestial bodies defined for this map (colossal world-space planets + distant moons)
+    const celestialSpecs = Array.isArray(sector.celestials) && sector.celestials.length > 0
+      ? sector.celestials
+      : [
+          ...(sector.heroPlanet ? [{ ...sector.heroPlanet, parallax: 0.93, rotationSpeed: 0.008 }] : []),
+          ...(sector.secondMoon ? [{ ...sector.secondMoon, parallax: 0.91, rotationSpeed: -0.014 }] : [])
+        ];
 
-    this.secondMoonAnchor = new THREE.Vector3(...sector.secondMoon.position);
-    this.secondMoonObj = createPlanetMesh(sector.secondMoon, sunDir);
-    this.secondMoonObj.group.position.copy(this.secondMoonAnchor);
-    this.celestialGroup.add(this.secondMoonObj.group);
+    for (const spec of celestialSpecs) {
+      const anchor = new THREE.Vector3(...spec.position);
+      const built = createCelestialBody(spec, sunDir, {
+        renderer: this.renderer,
+        isMobile: this.isMobile,
+        bake: this.bakeShaders
+      });
+      built.group.position.copy(anchor);
+      this.celestialGroup.add(built.group);
+
+      const entry = {
+        spec,
+        anchor,
+        parallax: spec.parallax ?? 0.93,
+        radius: spec.radius,
+        collidable: Boolean(spec.collidable),
+        floorRadius: spec.radius * (spec.atmosphereFloorScale ?? 1.028),
+        exclusionRadius: spec.radius * ((spec.atmosphereFloorScale ?? 1.028) + 0.045),
+        group: built.group,
+        obj: built
+      };
+      this.celestials.push(entry);
+
+      if (entry.collidable && !this.primaryWorldPlanet) {
+        this.primaryWorldPlanet = entry;
+      }
+    }
+
+    // Per-map field densities
+    this.activeAsteroidDensity = THREE.MathUtils.clamp(layout.asteroidDensity ?? 1.0, 0, 1);
+    this.activeDebrisDensity = THREE.MathUtils.clamp(layout.debrisDensity ?? 1.0, 0, 1);
+    this.activeCloudDensity = THREE.MathUtils.clamp(sector.clouds?.density ?? 1.0, 0, 1);
 
     // Full 4-channel PBR + tiny kilometer-scale glowing window-grid emissive maps for megastructures!
     const megaPBR = createHullPBRSet({
@@ -998,17 +916,26 @@ export class SpaceEnvironment {
       metalness: 0.86
     });
 
-    // Dead ring-gate wrecks scattered ahead of the launch heading (-Z), tilted at odd angles
-    const gateSpecs = [
-      { pos: [0, 4, -148], rot: [0.22, 0.12, 0.4], r: 42 },
-      { pos: [-78, 28, -325], rot: [-0.38, 0.46, 1.9], r: 44 },
-      { pos: [65, -12, -495], rot: [0.5, -0.38, -0.9], r: 46 },
-      { pos: [175, 42, -265], rot: [0.14, -1.12, 2.6], r: 42 },
-      { pos: [-160, -26, -115], rot: [-0.45, 1.05, -2.2], r: 44 }
-    ];
+    // Per-map Dead Ring-Gate wrecks
+    const gateSpecs = Array.isArray(layout.gates)
+      ? layout.gates
+      : [
+          { pos: [0, 4, -148], rot: [0.22, 0.12, 0.4], r: 42 },
+          { pos: [-78, 28, -325], rot: [-0.38, 0.46, 1.9], r: 44 },
+          { pos: [65, -12, -495], rot: [0.5, -0.38, -0.9], r: 46 },
+          { pos: [175, 42, -265], rot: [0.14, -1.12, 2.6], r: 42 },
+          { pos: [-160, -26, -115], rot: [-0.45, 1.05, -2.2], r: 44 }
+        ];
 
     gateSpecs.forEach((spec, idx) => {
-      const built = createHyperRingGate(megaHullMat, megaDarkMat, megaGunmetalMat, spec.r, idx + 7);
+      const built = createHyperRingGate(
+        megaHullMat,
+        megaDarkMat,
+        megaGunmetalMat,
+        spec.r,
+        idx + 7 + sector.id.length * 3,
+        { mergeMeshes: this.mergeMeshes }
+      );
       built.group.position.set(...spec.pos);
       built.group.rotation.set(...spec.rot);
       built.id = idx;
@@ -1020,14 +947,33 @@ export class SpaceEnvironment {
       this.gates.push(built);
     });
 
-    // Colossal 24-ribbed Derelict Spinal Vessels framing the skyline
-    const wreckSpecs = [
-      { pos: [148, 72, -300], rot: [0.42, 0.25, -0.68], scale: 1.15 },
-      { pos: [-188, -35, -365], rot: [-0.35, 0.5, 0.85], scale: 1.05 },
-      { pos: [35, 145, -545], rot: [0.78, -0.3, 0.52], scale: 1.35 }
-    ];
-    for (const w of wreckSpecs) {
-      const wreck = createHyperDerelictStation(megaHullMat, megaDarkMat, megaGunmetalMat, sector.megaAccent);
+    // Per-map Colossal 24-ribbed Derelict Spinal Vessels (build & merge one prototype,
+    // then share its geometries and materials across every derelict in the sector!)
+    const wreckSpecs = Array.isArray(layout.derelicts)
+      ? layout.derelicts
+      : [
+          { pos: [148, 72, -300], rot: [0.42, 0.25, -0.68], scale: 1.15 },
+          { pos: [-188, -35, -365], rot: [-0.35, 0.5, 0.85], scale: 1.05 },
+          { pos: [35, 145, -545], rot: [0.78, -0.3, 0.52], scale: 1.35 }
+        ];
+    let derelictProto = null;
+    for (let i = 0; i < wreckSpecs.length; i++) {
+      const w = wreckSpecs[i];
+      let wreck;
+      if (i === 0) {
+        derelictProto = createHyperDerelictStation(
+          megaHullMat,
+          megaDarkMat,
+          megaGunmetalMat,
+          sector.megaAccent,
+          { mergeMeshes: this.mergeMeshes }
+        );
+        wreck = derelictProto;
+      } else {
+        wreck = derelictProto.clone(true);
+        // Preserve exact Vector3 collider references instead of JSON-cloned plain objects
+        wreck.userData.collider = derelictProto.userData.collider;
+      }
       wreck.userData.isDerelictStation = true;
       wreck.position.set(...w.pos);
       wreck.rotation.set(...w.rot);
@@ -1036,7 +982,7 @@ export class SpaceEnvironment {
       this.derelicts.push(wreck);
     }
 
-    // Harmonize rock, wreckage, dust, horizon mist & cloud palettes to active sector
+    // Harmonize rock, wreckage, dust, horizon mist & cloud palettes to active map
     this.asteroidMat.color.setHex(sector.asteroidColor).offsetHSL(0, 0, 0.14);
     this.asteroidFarMat.color.copy(this.asteroidMat.color);
     this.debrisMat.color.setHex(sector.megaHullColor).offsetHSL(0, 0, 0.16);
@@ -1044,11 +990,62 @@ export class SpaceEnvironment {
     this.horizonUniforms.uHazeColor.value.setHex(sector.fogColor);
 
     const cloudPalette = sector.clouds.colors;
-    for (const c of this.cloudSprites) {
-      const hex = cloudPalette[c.colorIndex % cloudPalette.length];
-      c.sprite.material.color.set(hex);
-      c.sprite.material.opacity = c.baseOpacity * (sector.clouds.opacity / 0.34);
+    const activeClouds = Math.round(this.cloudSprites.length * this.activeCloudDensity);
+    this.cloudSprites.forEach((c, idx) => {
+      const visible = idx < activeClouds && sector.clouds.opacity > 0.005;
+      c.sprite.visible = visible;
+      if (visible) {
+        const hex = cloudPalette[c.colorIndex % cloudPalette.length];
+        c.sprite.material.color.set(hex);
+        c.sprite.material.opacity = c.baseOpacity * (sector.clouds.opacity / 0.34);
+      }
+    });
+
+    // Clear the map's spawn corridor so the starting vista is clean and unobstructed
+    const spawnPos = sector.spawn?.position || [0, 2, 24];
+    const clearR = layout.spawnClearRadius ?? 48;
+    for (const grp of this.asteroidGroups) {
+      for (const a of grp.items) {
+        const dx = a.pos.x - spawnPos[0];
+        const dy = a.pos.y - spawnPos[1];
+        const dz = a.pos.z - spawnPos[2];
+        if (Math.hypot(dx, dy) < clearR && dz < 60 && dz > -280) {
+          a.pos.x += (dx >= 0 ? 1 : -1) * (clearR + 40);
+        }
+      }
     }
+    for (const grp of this.debrisGroups) {
+      for (const d of grp.items) {
+        const dx = d.pos.x - spawnPos[0];
+        const dy = d.pos.y - spawnPos[1];
+        const dz = d.pos.z - spawnPos[2];
+        if (Math.hypot(dx, dy) < clearR * 0.75 && dz < 45 && dz > -180) {
+          d.pos.x += (dx >= 0 ? 1 : -1) * (clearR + 24);
+        }
+      }
+    }
+  }
+
+  applyMap(map) {
+    this.applySector(map);
+  }
+
+  rebake() {
+    for (const c of this.celestials) {
+      c.obj?.rebake?.();
+    }
+  }
+
+  _isInsidePlanetExclusion(pos, extraPad = 0) {
+    for (let i = 0; i < this.celestials.length; i++) {
+      const c = this.celestials[i];
+      if (!c.collidable) continue;
+      const excl = c.exclusionRadius + extraPad;
+      if (pos.distanceToSquared(c.group.position) < excl * excl) {
+        return true;
+      }
+    }
+    return false;
   }
 
   _clearGroup(group) {
@@ -1057,22 +1054,19 @@ export class SpaceEnvironment {
   }
 
   update(dt, playerPos) {
-    // 1. Planetary parallax
-    if (this.heroPlanetObj) {
-      this.heroPlanetObj.group.position.set(
-        this.heroPlanetAnchor.x + playerPos.x * 0.93,
-        this.heroPlanetAnchor.y + playerPos.y * 0.93,
-        this.heroPlanetAnchor.z + playerPos.z * 0.93
-      );
-      this.heroPlanetObj.planet.rotation.y += dt * 0.008;
-    }
-    if (this.secondMoonObj) {
-      this.secondMoonObj.group.position.set(
-        this.secondMoonAnchor.x + playerPos.x * 0.91,
-        this.secondMoonAnchor.y + playerPos.y * 0.91,
-        this.secondMoonAnchor.z + playerPos.z * 0.91
-      );
-      this.secondMoonObj.planet.rotation.y -= dt * 0.014;
+    // 1. Update all celestial bodies (real world-space planets & parallax moons)
+    for (let i = 0; i < this.celestials.length; i++) {
+      const c = this.celestials[i];
+      if (c.parallax > 0) {
+        c.group.position.set(
+          c.anchor.x + playerPos.x * c.parallax,
+          c.anchor.y + playerPos.y * c.parallax,
+          c.anchor.z + playerPos.z * c.parallax
+        );
+      } else {
+        c.group.position.copy(c.anchor);
+      }
+      c.obj.update(dt, c.group.position);
     }
 
     // 2. Dead ring gates: inert debris tumbling and drifting. Not checkpoints — flying
@@ -1085,17 +1079,18 @@ export class SpaceEnvironment {
     // Keep horizon dissolve centered spherically on the player's ship
     this.horizonUniforms.uPlayerPos.value.copy(playerPos);
 
-    // 3. Wrap, rotate & dynamically bucket all 420 asteroids into 3 smooth LOD tiers!
+    // 3. Wrap, rotate & dynamically bucket active asteroids into 3 smooth LOD tiers!
     const astSpan = this.asteroidSpan;
     const astCullDistSq = (this.asteroidFadeEnd + 30) * (this.asteroidFadeEnd + 30);
 
     for (const grp of this.asteroidGroups) {
       const { lodMeshes, items } = grp;
+      const activeLimit = Math.floor(items.length * this.activeAsteroidDensity);
       let c0 = 0;
       let c1 = 0;
       let c2 = 0;
 
-      for (let i = 0; i < items.length; i++) {
+      for (let i = 0; i < activeLimit; i++) {
         const a = items[i];
         // Uniform ±1050 wrap cube guarantees every wrap happens strictly OUTSIDE the 960 visibility sphere!
         a.pos.x = wrapCoord(a.pos.x, playerPos.x, astSpan);
@@ -1105,6 +1100,13 @@ export class SpaceEnvironment {
         a.rot.x += a.rotSpeed.x * dt;
         a.rot.y += a.rotSpeed.y * dt;
         a.rot.z += a.rotSpeed.z * dt;
+
+        // Keep asteroids cleanly outside world-space planets & their dense upper atmospheres
+        if (this._isInsidePlanetExclusion(a.pos, a.broadphaseR)) {
+          a.active = false;
+          continue;
+        }
+        a.active = true;
 
         const distSq = a.pos.distanceToSquared(playerPos);
         // Skip rocks in the invisible far corners of the wrap cube (zero GPU cost!)
@@ -1153,8 +1155,9 @@ export class SpaceEnvironment {
     const debCullDistSq = (this.debrisFadeEnd + 25) * (this.debrisFadeEnd + 25);
     for (const grp of this.debrisGroups) {
       const { mesh, items } = grp;
+      const activeLimit = Math.floor(items.length * this.activeDebrisDensity);
       let count = 0;
-      for (let i = 0; i < items.length; i++) {
+      for (let i = 0; i < activeLimit; i++) {
         const d = items[i];
         d.pos.x = wrapCoord(d.pos.x, playerPos.x, debSpan);
         d.pos.y = wrapCoord(d.pos.y, playerPos.y, debSpan);
@@ -1163,6 +1166,12 @@ export class SpaceEnvironment {
         d.rot.x += d.rotSpeed.x * dt;
         d.rot.y += d.rotSpeed.y * dt;
         d.rot.z += d.rotSpeed.z * dt;
+
+        if (this._isInsidePlanetExclusion(d.pos, d.broadphaseR)) {
+          d.active = false;
+          continue;
+        }
+        d.active = true;
 
         if (d.pos.distanceToSquared(playerPos) > debCullDistSq) continue;
 
@@ -1179,6 +1188,7 @@ export class SpaceEnvironment {
     // 5. Volumetric space clouds
     const cSpan = this.cloudSpan;
     for (const c of this.cloudSprites) {
+      if (!c.sprite.visible) continue;
       const p = c.sprite.position;
       p.addScaledVector(c.drift, dt);
       p.x = wrapCoord(p.x, playerPos.x, cSpan);
@@ -1206,7 +1216,7 @@ export class SpaceEnvironment {
   /**
    * Resolves the deepest collision between the active ship collider (shield sphere or hull spheres)
    * and all solid world obstacles: BVH LOD1 asteroid meshes, hull wreckage, dead ring gates,
-   * and derelict spinal stations.
+   * derelict spinal stations, and colossal world-space planet atmospheric floors.
    */
   resolveShipCollision(shipCollider, shipPos, shipQuat, outContact) {
     outContact.hit = false;
@@ -1240,8 +1250,10 @@ export class SpaceEnvironment {
     // 1. Asteroids (exact LOD1 triangle-mesh BVH + star-shaped inside test)
     for (let g = 0; g < this.asteroidGroups.length; g++) {
       const { colliderData, items } = this.asteroidGroups[g];
-      for (let i = 0; i < items.length; i++) {
+      const activeLimit = Math.floor(items.length * this.activeAsteroidDensity);
+      for (let i = 0; i < activeLimit; i++) {
         const a = items[i];
+        if (a.active === false) continue;
         const maxD = shipBroadR + a.broadphaseR;
         if (shipBroadCenter.distanceToSquared(a.pos) > maxD * maxD) continue;
 
@@ -1257,8 +1269,10 @@ export class SpaceEnvironment {
     // 2. Torn hull wreckage & structural girders (exact triangle-mesh BVH)
     for (let g = 0; g < this.debrisGroups.length; g++) {
       const { colliderData, items } = this.debrisGroups[g];
-      for (let i = 0; i < items.length; i++) {
+      const activeLimit = Math.floor(items.length * this.activeDebrisDensity);
+      for (let i = 0; i < activeLimit; i++) {
         const d = items[i];
+        if (d.active === false) continue;
         const maxD = shipBroadR + d.broadphaseR;
         if (shipBroadCenter.distanceToSquared(d.pos) > maxD * maxD) continue;
 
@@ -1297,6 +1311,35 @@ export class SpaceEnvironment {
       collideSpheresWithDerelictStation(this._worldSpheres, station, outContact);
       if (outContact.penetration > prevPen) {
         outContact.kind = 'derelict';
+      }
+    }
+
+    // 5. Colossal World-Space Planet Atmospheric Floor (prevents clipping into the planet)
+    for (let i = 0; i < this.celestials.length; i++) {
+      const c = this.celestials[i];
+      if (!c.collidable) continue;
+      const pCenter = c.group.position;
+      const broadLim = c.floorRadius + shipBroadR;
+      if (shipBroadCenter.distanceToSquared(pCenter) > broadLim * broadLim) continue;
+
+      for (let s = 0; s < this._worldSpheres.length; s++) {
+        const sp = this._worldSpheres[s];
+        this._planetRadial.subVectors(sp.center, pCenter);
+        const dist = this._planetRadial.length();
+        const minDist = c.floorRadius + sp.r;
+        if (dist < minDist) {
+          const pen = minDist - dist;
+          if (pen > outContact.penetration) {
+            if (dist > 1e-4) this._planetRadial.multiplyScalar(1 / dist);
+            else this._planetRadial.set(0, 1, 0);
+            outContact.hit = true;
+            outContact.penetration = pen;
+            outContact.kind = 'planet';
+            outContact.normal.copy(this._planetRadial);
+            outContact.point.copy(pCenter).addScaledVector(this._planetRadial, c.floorRadius);
+            outContact.objectCenter.copy(pCenter);
+          }
+        }
       }
     }
 

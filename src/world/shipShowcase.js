@@ -333,10 +333,11 @@ function createStudioSkyDome() {
  * slowly rotating around the Y-axis so you can fly right up to inspect models in detail.
  */
 export class ShipShowcaseEnvironment {
-  constructor(scene, renderer, isMobile = false) {
+  constructor(scene, renderer, isMobile = false, { mergeMeshes = true } = {}) {
     this.scene = scene;
     this.renderer = renderer;
     this.isMobile = isMobile;
+    this.mergeMeshes = mergeMeshes;
     this.root = new THREE.Group();
     this.root.name = 'ShipShowcaseRoot';
     this.root.visible = false;
@@ -487,7 +488,7 @@ export class ShipShowcaseEnvironment {
     turntable.position.copy(bayPos);
     turntable.rotation.y = 0.55;
 
-    const ship = buildSpaceship(shipCfg.id);
+    const ship = buildSpaceship(shipCfg.id, { mergeMeshes: this.mergeMeshes });
     turntable.add(ship.group);
     this.root.add(turntable);
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createHullPBRSet, createWingDecalPBR } from '../textures/proceduralTextures.js';
+import { mergeStaticMeshes } from '../rendering/mergeStaticMeshes.js';
 import { ShipShieldEffect } from './shieldEffect.js';
 import {
   makeChamferedRectRing,
@@ -125,17 +126,19 @@ function makeShipMaterials(palette) {
     metalness: 0.95
   });
 
+  // Tinted clearcoat glass without `transmission` (which would force Three.js to run a
+  // second full-scene opaque render pass every frame just for the cockpit canopy).
   const canopyMat = new THREE.MeshPhysicalMaterial({
     color: palette.canopyColor || 0x102836,
     emissive: palette.canopyEmissive || 0x0b1f29,
     emissiveIntensity: 0.45,
     roughness: 0.06,
-    metalness: 0.12,
-    transmission: 0.38,
+    metalness: 0.15,
     transparent: true,
-    opacity: 0.76,
+    opacity: 0.64,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.35
   });
 
   const glowMat = new THREE.MeshBasicMaterial({
@@ -1086,8 +1089,9 @@ function buildShipColliders(shipId, group, plumes) {
 
 /**
  * Factory creating a hyperrealistic playable spaceship by ID.
+ * Pass `{ mergeMeshes: false }` when inspecting/iterating on individual procedural parts.
  */
-export function buildSpaceship(shipId) {
+export function buildSpaceship(shipId, { mergeMeshes = true } = {}) {
   let built;
   if (shipId === 'wasp04') {
     built = buildWasp04();
@@ -1127,6 +1131,18 @@ export function buildSpaceship(shipId) {
     radius: built.colliders.shield.radius
   });
   built.group.add(built.shield.group);
+
+  // Collapse static procedural sub-meshes by material/shadow state (~150-215 -> ~6-8 draw calls),
+  // leaving animated subtrees (plumes, spinning turbine cores, shield) and trail anchors intact.
+  if (mergeMeshes) {
+    const exclude = [...built.plumes, ...(built.reactors || []), built.shield.group];
+    mergeStaticMeshes(built.group, { exclude, namePrefix: `${built.config.id}_merged` });
+    if (built.reactors) {
+      built.reactors.forEach((reactorGroup, idx) => {
+        mergeStaticMeshes(reactorGroup, { namePrefix: `${built.config.id}_reactor_${idx}` });
+      });
+    }
+  }
 
   built.getActiveCollider = () => {
     if (built.colliders.shield.enabled) return built.colliders.shield;

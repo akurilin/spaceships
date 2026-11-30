@@ -5,12 +5,12 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-import { SECTORS } from './config/sectors.js';
+import { MAPS } from './config/maps.js';
 import {
   DEFAULT_SETTINGS,
   parseSettingsFromUrl,
   buildUrlFromSettings,
-  resolveSectorIndex
+  resolveMapIndex
 } from './config/settings.js';
 import { createNebulaSkybox } from './world/skybox.js';
 import { SpaceEnvironment } from './world/environment.js';
@@ -118,11 +118,11 @@ renderer.toneMappingExposure = 0.9;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-let currentSectorIndex = resolveSectorIndex(settings.map);
-let currentSector = SECTORS[currentSectorIndex];
+let currentSectorIndex = resolveMapIndex(settings.map);
+let currentSector = MAPS[currentSectorIndex];
 scene.fog = new THREE.FogExp2(currentSector.fogColor, currentSector.fogDensity);
 
-const camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.25, 3600);
+const camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.25, 22000);
 
 // Post-processing pipeline (Bloom + Painterly Grade)
 const composer = new EffectComposer(renderer);
@@ -148,11 +148,17 @@ let environment = null;
 let loadedEnvironmentSectorId = null;
 let flightShadersCompiled = false;
 let shipViewShadersCompiled = false;
-const shipShowcase = new ShipShowcaseEnvironment(scene, renderer, isMobile);
+const shipShowcase = new ShipShowcaseEnvironment(scene, renderer, isMobile, {
+  mergeMeshes: settings.mergeMeshes
+});
 
 function ensureSkybox() {
   if (!skybox) {
-    skybox = createNebulaSkybox(currentSector);
+    skybox = createNebulaSkybox(currentSector, {
+      renderer,
+      isMobile,
+      bake: settings.bakeShaders
+    });
     scene.add(skybox.mesh);
   }
   return skybox;
@@ -161,7 +167,12 @@ function ensureSkybox() {
 function ensureSpaceEnvironment() {
   ensureSkybox();
   if (!environment) {
-    environment = new SpaceEnvironment(scene, currentSector);
+    environment = new SpaceEnvironment(scene, currentSector, {
+      renderer,
+      isMobile,
+      mergeMeshes: settings.mergeMeshes,
+      bakeShaders: settings.bakeShaders
+    });
     loadedEnvironmentSectorId = currentSector.id;
   }
   return environment;
@@ -232,6 +243,7 @@ const selectedNameEl = document.getElementById('selected-name');
 const selectedLoreEl = document.getElementById('selected-lore');
 const selectedStatsEl = document.getElementById('selected-stats');
 const selectedSectorSubEl = document.getElementById('selected-sector-sub');
+const selectedMapDescEl = document.getElementById('selected-map-desc');
 const menuPlaySummaryEl = document.getElementById('menu-play-summary');
 const launchBtn = document.getElementById('launch-btn');
 const shipViewBtn = document.getElementById('shipview-btn');
@@ -463,7 +475,7 @@ function mountShip(shipId) {
   activeShipId = shipId;
   settings.ship = shipId;
   activeShowcaseShipId = shipId;
-  activeShip = buildSpaceship(shipId);
+  activeShip = buildSpaceship(shipId, { mergeMeshes: settings.mergeMeshes });
   activeShip.group.visible = appMode === 'flight';
   scene.add(activeShip.group);
 
@@ -489,8 +501,8 @@ function mountShip(shipId) {
 }
 
 async function selectSector(index, announce = false, { syncUrl = false } = {}) {
-  const nextIndex = (index + SECTORS.length) % SECTORS.length;
-  const nextSector = SECTORS[nextIndex];
+  const nextIndex = (index + MAPS.length) % MAPS.length;
+  const nextSector = MAPS[nextIndex];
   const needsHeavyRebuild = appMode === 'flight' && environment && loadedEnvironmentSectorId !== nextSector.id;
 
   currentSectorIndex = nextIndex;
@@ -503,6 +515,9 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   if (selectedSectorSubEl) {
     selectedSectorSubEl.textContent = currentSector.subtitle.toUpperCase();
   }
+  if (selectedMapDescEl) {
+    selectedMapDescEl.textContent = currentSector.description || '';
+  }
   updateMenuPlaySummary();
 
   document.querySelectorAll('.sector-pill').forEach((el, idx) => {
@@ -512,9 +527,9 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   if (needsHeavyRebuild) {
     const token = ++transitionId;
     loadingScreen.show({
-      eyebrow: 'SECTOR TRANSITION',
+      eyebrow: 'MAP TRANSITION',
       title: currentSector.name.toUpperCase(),
-      status: 'Rebuilding planetary bodies & orbital megastructures...',
+      status: 'Building planetary bodies, atmosphere & orbital structures...',
       percent: 32
     });
     await nextPaint();
@@ -524,11 +539,28 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
     environment.applySector(currentSector);
     loadedEnvironmentSectorId = currentSector.id;
 
-    loadingScreen.update(82, 'Updating sector atmosphere & lighting probes...');
+    // Respawn cleanly at the new map's curated orbital vantage point
+    flight.resetPosition(currentSector.spawn);
+    activeShip?.shield?.reset();
+    if (activeShip) {
+      activeShip.group.position.copy(flight.position);
+      activeShip.group.quaternion.copy(flight.quaternion);
+      activeShip.group.updateMatrixWorld(true);
+      for (const t of activeTrails) {
+        t.anchor.getWorldPosition(_tmpWorldPos);
+        t.trail.reset(_tmpWorldPos);
+      }
+    }
+    cameraRig.snapToFlight(flight, settings.fov);
+    environment.update(0.016, flight.position);
+
+    loadingScreen.update(82, 'Updating map atmosphere & lighting probes...');
     await nextPaint();
     if (token !== transitionId) return;
 
     syncVisualPipeline();
+    lightingRig.update(0.016, flight.position, environment);
+    if (skybox) skybox.update(0.016, camera.position);
     composer.render();
     await loadingScreen.hide(90);
   } else {
@@ -548,18 +580,21 @@ function updateMenuPlaySummary() {
   menuPlaySummaryEl.textContent = `${cfg.callsign} · ${currentSector.name.toUpperCase()}`;
 }
 
-// Populate Main Menu Map/Sector Cards
-SECTORS.forEach((sec, idx) => {
+// Populate Main Menu Map Cards
+MAPS.forEach((map, idx) => {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'sector-pill' + (idx === currentSectorIndex ? ' active' : '');
-  btn.dataset.mapId = sec.id;
+  btn.dataset.mapId = map.id;
   btn.innerHTML = `
     <span class="map-card-top">
-      <span class="sector-dot" style="background:${sec.accent}"></span>
-      <span>${sec.name}</span>
+      <span class="map-card-title-group">
+        <span class="sector-dot" style="background:${map.accent}"></span>
+        <span>${map.name}</span>
+      </span>
+      ${map.tag ? `<span class="map-card-tag">${map.tag}</span>` : ''}
     </span>
-    <span class="map-card-sub">${sec.subtitle}</span>
+    <span class="map-card-sub">${map.subtitle}</span>
   `;
   btn.addEventListener('click', () => {
     sound.init();
@@ -980,15 +1015,16 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
   activeShip.group.visible = true;
   setTrailsVisible(true);
 
-  flight.resetPosition();
+  flight.resetPosition(currentSector.spawn);
   activeShip.shield?.reset();
   setCameraNearClip(0.25);
   ghostCamera.setActive(false);
   cameraRig.setMode('flight');
+  cameraRig.snapToFlight(flight, settings.fov);
   inputManager.setMode('flight');
   syncVisualPipeline();
 
-  // Reset engine trails at launch position
+  // Reset engine trails & sync environment at launch position
   activeShip.group.position.copy(flight.position);
   activeShip.group.quaternion.copy(flight.quaternion);
   activeShip.group.updateMatrixWorld(true);
@@ -996,6 +1032,7 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     t.anchor.getWorldPosition(_tmpWorldPos);
     t.trail.reset(_tmpWorldPos);
   }
+  env.update(0.016, flight.position);
 
   if (showLoader) {
     loadingScreen.update(92, 'Compiling WebGL shaders & shadow maps...');
@@ -1003,8 +1040,9 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     if (token !== transitionId) return;
     renderer.compile(scene, camera);
     flightShadersCompiled = true;
-    cameraRig.update(0.016, elapsed, flight, false, settings.fov);
+    cameraRig.snapToFlight(flight, settings.fov);
     lightingRig.update(0.016, flight.position, environment);
+    if (skybox) skybox.update(0.016, camera.position);
     composer.render();
   }
 
@@ -1215,6 +1253,9 @@ hudSectorDotEl.style.background = currentSector.accent;
 if (selectedSectorSubEl) {
   selectedSectorSubEl.textContent = currentSector.subtitle.toUpperCase();
 }
+if (selectedMapDescEl) {
+  selectedMapDescEl.textContent = currentSector.description || '';
+}
 selectShip(currentShipId, { syncUrl: false });
 applyAllSettings({ syncUrl: false });
 
@@ -1265,7 +1306,7 @@ const runtimeApi = {
   enterMenu: () => enterMenu({ syncUrl: true }),
   enterFlight: () => enterFlight({ syncUrl: true, captureMouse: false, announce: false }),
   enterShipView: (focusShipId = 'all') => enterShipView({ syncUrl: true, focusShipId, announce: false }),
-  selectMap: (mapIdOrIdx) => selectSector(resolveSectorIndex(mapIdOrIdx), false, { syncUrl: true }),
+  selectMap: (mapIdOrIdx) => selectSector(resolveMapIndex(mapIdOrIdx), false, { syncUrl: true }),
   selectShip: (shipId) => {
     selectShip(shipId, { syncUrl: true });
     if (appMode === 'shipview') focusShipBay(shipId, false);
@@ -1293,6 +1334,10 @@ if (import.meta.env.DEV) {
     perf,
     getShip: () => activeShip,
     getTrails: () => activeTrails,
+    rebake: () => {
+      skybox?.rebake?.();
+      environment?.rebake?.();
+    },
     profile: async (opts) => {
       const { runFrameProfile } = await import('./debug/frameProfiler.js');
       return runFrameProfile(window.__drift, opts);
