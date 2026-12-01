@@ -7,6 +7,9 @@ const CAMERA_ROLL_AXIS = new THREE.Vector3(0, 0, 1);
 const CHASE_POS_SMOOTHING = 4.2;
 const CHASE_LOOK_SMOOTHING = 5.5;
 const CHASE_UP_SMOOTHING = 3.2;
+const CHASE_FOV_SMOOTHING = 4.5;
+const WARP_POS_SMOOTHING = 11.5;
+const WARP_LOOK_SMOOTHING = 12.0;
 const MIN_ZOOM_OFFSET = -8.5; // close-up inspection behind the ship
 const MAX_ZOOM_OFFSET = 26.0; // wide panoramic pull-back
 
@@ -107,6 +110,9 @@ export class CameraRig {
     const aspect = this.camera.aspect || 1.6;
     // Automatically pull back slightly on portrait phones so wide wings never clip!
     const portraitFactor = aspect < 1.0 ? THREE.MathUtils.clamp((1.0 - aspect) * 1.45, 0, 0.72) : 0;
+    const warpActive = Boolean(warpState && warpState.active);
+    const warpInv = warpActive ? Math.max(0, 1 - (warpState.progress ?? 1)) : 0;
+    const warpBlend = warpInv * warpInv;
 
     if (this.mode === 'hangar') {
       // Heroic 3/4 concept-art framing slowly orbiting the craft
@@ -143,7 +149,6 @@ export class CameraRig {
 
       this.smoothZoomOffset += (this.zoomOffset - this.smoothZoomOffset) * (1 - Math.exp(-9.0 * dt));
 
-      const warpActive = Boolean(warpState && warpState.active);
       const warpFovKick = warpActive ? warpState.fovKick || 0 : 0;
       const hyperActive = Boolean(hyperState && hyperState.active);
       const hyperFovKick = hyperActive ? hyperState.fovKick : 0;
@@ -195,16 +200,19 @@ export class CameraRig {
 
       const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9 + warpFovKick + hyperFovKick;
       const fovRate = warpActive
-        ? (warpState.fovSettleRate ?? 6.0)
+        ? THREE.MathUtils.lerp(CHASE_FOV_SMOOTHING, warpState.fovSettleRate ?? 6.0, warpBlend)
         : hyperActive
           ? hyperState.fovSettleRate
-          : 4.5;
+          : CHASE_FOV_SMOOTHING;
       this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-fovRate * dt));
     }
 
-    // Follow lag (1/s): faster catch-up during warp emergence so the ship stays framed while rocketing forward
-    const posSmooth = this.mode === 'hangar' ? 4.5 : warpState?.active ? 11.5 : CHASE_POS_SMOOTHING;
-    const lookSmooth = this.mode === 'hangar' ? 5.5 : warpState?.active ? 12.0 : CHASE_LOOK_SMOOTHING;
+    // Follow lag (1/s): faster catch-up at warp emergence, eased smoothly back to normal chase
+    // stiffness before t = 1 so steady-state lag never overshoots or snaps when warp finishes
+    const posSmooth =
+      this.mode === 'hangar' ? 4.5 : THREE.MathUtils.lerp(CHASE_POS_SMOOTHING, WARP_POS_SMOOTHING, warpBlend);
+    const lookSmooth =
+      this.mode === 'hangar' ? 5.5 : THREE.MathUtils.lerp(CHASE_LOOK_SMOOTHING, WARP_LOOK_SMOOTHING, warpBlend);
     this.currentPos.lerp(this._desiredPos, 1 - Math.exp(-posSmooth * dt));
     this.currentLook.lerp(this._desiredLook, 1 - Math.exp(-lookSmooth * dt));
     this.currentUp.lerp(this._desiredUp, 1 - Math.exp(-CHASE_UP_SMOOTHING * dt)).normalize();
