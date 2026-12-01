@@ -133,22 +133,7 @@
     <!-- IN-FLIGHT HUD -->
     <div id="flight-hud" class="flight-hud hidden">
       <div class="hud-top">
-        <div class="telemetry-pill">
-          <div class="telemetry-row">
-            <span id="hud-callsign" class="hud-callsign">WING-60</span>
-            <span class="hud-divider">/</span>
-            <span id="hud-sector" class="hud-sector">AURELIA ORBIT</span>
-            <span id="hud-hyper" class="hud-hyper" aria-live="polite"></span>
-          </div>
-          <div class="speed-row">
-            <span id="hud-speed" class="hud-speed">420</span>
-            <span class="hud-unit">KTS</span>
-            <div class="throttle-track">
-              <div id="hud-throttle-fill" class="throttle-fill"></div>
-            </div>
-          </div>
-        </div>
-
+        <!-- Ship & sector crest + bottom instrument deck are mounted by src/ui/flightHud.js -->
         <div class="hud-actions">
           <button id="btn-sector" class="hud-btn" type="button" title="Switch Space Map">
             <span class="sector-dot" id="hud-sector-dot"></span>

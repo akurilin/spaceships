@@ -1,0 +1,164 @@
+/* =====================================================================
+   PAUSE MENU — PC Escape Flight Menu (matches mainMenu gothic aesthetic)
+   Self-contained styles imported directly by src/ui/pauseMenu.js.
+   ===================================================================== */
+
+.pm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 4, 7, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.18s ease, visibility 0.18s ease;
+}
+
+.pm-backdrop.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.pm-panel {
+  width: 100%;
+  max-width: 340px;
+  padding: 28px 30px 22px;
+  background: rgba(6, 7, 10, 0.88);
+  border: 1px solid rgba(217, 209, 193, 0.14);
+  border-top: 1px solid rgba(var(--accent-rgb), 0.7);
+  border-radius: 2px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pm-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(217, 209, 193, 0.1);
+}
+
+.pm-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.pm-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--bone);
+}
+
+.pm-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pm-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 0 9px 18px;
+  background: none;
+  border: 0;
+  text-align: left;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(217, 209, 193, 0.62);
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.pm-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 10px;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.18s ease;
+}
+
+.pm-item:hover,
+.pm-item:focus-visible {
+  color: #f4eee2;
+  outline: none;
+}
+
+.pm-item:hover::before,
+.pm-item:focus-visible::before {
+  transform: scaleX(1);
+}
+
+.pm-item.is-primary {
+  color: #f4eee2;
+}
+
+.pm-item.is-danger:hover,
+.pm-item.is-danger:focus-visible {
+  color: #e89b96;
+}
+
+.pm-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: rgba(217, 209, 193, 0.45);
+}
+
+.pm-divider {
+  height: 1px;
+  background: rgba(217, 209, 193, 0.08);
+  margin: 6px 0;
+}
+
+.pm-controls {
+  padding-top: 12px;
+  border-top: 1px solid rgba(217, 209, 193, 0.09);
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: rgba(217, 209, 193, 0.42);
+}
+
+.pm-controls span {
+  white-space: nowrap;
+}
+
+.pm-controls kbd {
+  color: rgba(242, 236, 224, 0.78);
+  font-family: var(--font-mono);
+  margin-right: 4px;
+}

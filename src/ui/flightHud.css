@@ -1,0 +1,510 @@
+/* =====================================================================
+   FLIGHT HUD — Minimalist Diegetic Vector HUD + 3D Radar
+   Self-contained styles imported directly by src/ui/flightHud.js.
+   ===================================================================== */
+
+/* Hide top button bar on desktop (PC uses Escape pause menu); keep visible on mobile/touch */
+@media (hover: hover) and (pointer: fine) and (min-width: 901px) {
+  .flight-hud:not(.touch-active) .hud-top {
+    display: none;
+  }
+}
+
+/* Mobile-only compact top-left crest */
+.fhud-crest {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  background: rgba(6, 7, 10, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(217, 209, 193, 0.14);
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+}
+
+.fhud-crest-callsign {
+  font-weight: 700;
+  color: #f2f5f7;
+}
+
+.fhud-crest-sep {
+  color: rgba(217, 209, 193, 0.3);
+}
+
+.fhud-crest-sector {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Minimal open-center 4-tick crosshair reticle (replaces old circular ring) */
+.flight-hud .flight-reticle {
+  width: 30px;
+  height: 30px;
+  margin-left: -15px;
+  margin-top: -15px;
+  opacity: 0.72;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.75));
+}
+
+.flight-hud .reticle-ring {
+  inset: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background:
+    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 50% 0 / 1px 8px no-repeat,
+    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 50% 100% / 1px 8px no-repeat,
+    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 0 50% / 8px 1px no-repeat,
+    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 100% 50% / 8px 1px no-repeat;
+}
+
+.flight-hud .reticle-dot {
+  display: none;
+}
+
+/* Whisper-quiet pointer capture prompt sitting cleanly above the radar */
+.flight-hud .capture-hint {
+  bottom: 146px;
+  padding: 4px 10px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.24em;
+  color: rgba(235, 242, 248, 0.62);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+.flight-hud .capture-hint.visible {
+  opacity: 0.78;
+}
+
+/* ======================== FLOATING VECTOR INSTRUMENT LAYER ======================== */
+.fhud-layer {
+  --fhud-ink: rgba(242, 246, 250, 0.92);
+  --fhud-dim: rgba(232, 240, 248, 0.45);
+  --fhud-faint: rgba(232, 240, 248, 0.22);
+  --fhud-active: #f4f7fa;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.fhud-layer[data-state='boost'] {
+  --fhud-active: #f2cf88;
+}
+
+.fhud-layer[data-state='charging'] {
+  --fhud-active: #ffebb8;
+}
+
+.fhud-layer[data-state='warp'],
+.fhud-layer[data-state='arrival'] {
+  --fhud-active: #fff7dc;
+}
+
+.fhud-layer[data-state='governor'] {
+  --fhud-active: #f0a45d;
+}
+
+.fhud-layer[data-state='stopped'] {
+  --fhud-active: rgba(232, 240, 248, 0.46);
+}
+
+/* ---------- LEFT: Vertical Speed Ladder + Readout ---------- */
+.fhud-speed-cluster {
+  position: absolute;
+  left: 29%;
+  top: 44%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.78));
+}
+
+.fhud-ladder {
+  position: relative;
+  width: 14px;
+  height: 136px;
+}
+
+.fhud-ladder-spine {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgba(235, 242, 248, 0.34);
+}
+
+/* Subtle vertical fill along the spine from 0 (bottom) to current speed */
+.fhud-ladder-fill {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 1.5px;
+  height: 45%;
+  transform: translateX(-50%);
+  background: var(--fhud-active);
+  opacity: 0.78;
+  will-change: height;
+}
+
+.fhud-ladder-ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.fhud-ladder-ticks i {
+  display: block;
+  width: 6px;
+  height: 1px;
+  background: rgba(235, 242, 248, 0.46);
+}
+
+.fhud-ladder-ticks i.major {
+  width: 10px;
+  background: rgba(235, 242, 248, 0.65);
+}
+
+/* Subtle cruise detent tick on the left side of the ladder */
+.fhud-ladder-cruise {
+  position: absolute;
+  left: 0;
+  bottom: 45%;
+  width: 4px;
+  height: 1px;
+  background: rgba(235, 242, 248, 0.55);
+}
+
+/* Throttle target caret sliding smoothly along the left side of the ladder */
+.fhud-ladder-target {
+  position: absolute;
+  left: -3px;
+  bottom: 45%;
+  width: 0;
+  height: 0;
+  margin-bottom: -3px;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-left: 4px solid rgba(242, 246, 250, 0.75);
+  will-change: bottom;
+  transition: opacity 0.2s ease;
+}
+
+.fhud-layer[data-state='warp'] .fhud-ladder-target,
+.fhud-layer[data-state='arrival'] .fhud-ladder-target {
+  opacity: 0.22;
+}
+
+/* Current speed bright horizontal needle crossing the vertical ladder */
+.fhud-ladder-needle {
+  position: absolute;
+  left: 50%;
+  bottom: 45%;
+  width: 16px;
+  height: 1.5px;
+  transform: translate(-50%, 50%);
+  background: var(--fhud-active);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+  will-change: bottom;
+}
+
+.fhud-ladder-bound {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: rgba(232, 240, 248, 0.34);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fhud-ladder-bound.max {
+  top: -13px;
+}
+
+.fhud-ladder-bound.min {
+  bottom: -13px;
+}
+
+.fhud-speed-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 64px;
+}
+
+.fhud-speed-num {
+  font-family: var(--font-mono);
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
+  color: var(--fhud-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.fhud-layer[data-state='warp'] .fhud-speed-num,
+.fhud-layer[data-state='arrival'] .fhud-speed-num {
+  color: #fff7dc;
+}
+
+.fhud-speed-unit {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--fhud-dim);
+}
+
+/* ---------- RIGHT: Segmented Power / Speed Range & Mini-Warp Meter ---------- */
+.fhud-power-cluster {
+  position: absolute;
+  left: 69%;
+  top: 44%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.78));
+}
+
+.fhud-power-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fhud-power-pct {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--fhud-ink);
+  min-width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fhud-layer[data-state='charging'] .fhud-power-pct,
+.fhud-layer[data-state='warp'] .fhud-power-pct,
+.fhud-layer[data-state='arrival'] .fhud-power-pct {
+  color: var(--fhud-active);
+}
+
+.fhud-segments {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.fhud-seg {
+  position: relative;
+  width: 7px;
+  height: 10px;
+  transform: skewX(-24deg);
+  background: var(--fhud-faint);
+  overflow: hidden;
+}
+
+.fhud-seg-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: var(--fhud-active);
+  transition: background 0.18s ease;
+}
+
+.fhud-layer[data-state='charging'] .fhud-seg-fill {
+  box-shadow: 0 0 8px rgba(255, 235, 184, 0.65);
+}
+
+.fhud-layer[data-state='warp'] .fhud-seg-fill,
+.fhud-layer[data-state='arrival'] .fhud-seg-fill {
+  box-shadow: 0 0 10px rgba(255, 247, 220, 0.7);
+}
+
+.fhud-status-line {
+  padding-left: 52px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(232, 240, 248, 0.5);
+  white-space: nowrap;
+  min-height: 12px;
+  transition: color 0.18s ease, opacity 0.18s ease;
+}
+
+.fhud-layer[data-state='cruise'] .fhud-status-line {
+  opacity: 0.45;
+}
+
+.fhud-layer[data-state='charging'] .fhud-status-line {
+  color: #ffebb8;
+  animation: fhud-blink 0.45s ease-in-out infinite alternate;
+}
+
+.fhud-layer[data-state='warp'] .fhud-status-line,
+.fhud-layer[data-state='arrival'] .fhud-status-line {
+  color: #fff7dc;
+}
+
+.fhud-layer[data-state='governor'] .fhud-status-line {
+  color: #f0a45d;
+}
+
+.fhud-layer[data-state='boost'] .fhud-status-line {
+  color: #f2cf88;
+}
+
+@keyframes fhud-blink {
+  from {
+    opacity: 0.48;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- BOTTOM-CENTER: Minimal Circular 3D Radar ---------- */
+.fhud-radar-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: 108px;
+  height: 108px;
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.72));
+}
+
+.fhud-radar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.fhud-radar-bg {
+  fill: rgba(4, 7, 12, 0.22);
+}
+
+.fhud-radar-ring {
+  fill: none;
+  stroke: rgba(235, 242, 248, 0.52);
+  stroke-width: 1;
+}
+
+.fhud-radar-cone {
+  fill: none;
+  stroke: rgba(235, 242, 248, 0.1);
+  stroke-width: 1;
+}
+
+.fhud-radar-tick {
+  stroke: rgba(235, 242, 248, 0.65);
+  stroke-width: 1;
+}
+
+.fhud-radar-self {
+  fill: #f4f7fa;
+}
+
+.fhud-blip-planet {
+  fill: var(--accent);
+  stroke: rgba(244, 247, 250, 0.82);
+  stroke-width: 0.9;
+}
+
+.fhud-blip-moon {
+  fill: rgba(242, 246, 250, 0.9);
+}
+
+.fhud-blip-star {
+  fill: #ffe8a8;
+}
+
+.fhud-blip-star-halo {
+  fill: rgba(255, 232, 168, 0.26);
+}
+
+.fhud-blip-structure {
+  fill: #e05644;
+}
+
+/* ======================== RESPONSIVE / MOBILE ADJUSTMENTS ======================== */
+@media (max-width: 900px) {
+  .fhud-speed-cluster {
+    left: 20%;
+    top: 40%;
+  }
+
+  .fhud-power-cluster {
+    left: 78%;
+    top: 40%;
+  }
+
+  .fhud-ladder {
+    height: 108px;
+  }
+
+  .fhud-speed-num {
+    font-size: 17px;
+  }
+
+  .fhud-radar-wrap {
+    width: 88px;
+    height: 88px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 640px) {
+  .fhud-speed-cluster {
+    left: 16%;
+    top: 34%;
+    gap: 8px;
+  }
+
+  .fhud-power-cluster {
+    left: 76%;
+    top: 34%;
+  }
+
+  .fhud-seg {
+    width: 5px;
+    height: 8px;
+  }
+
+  .fhud-power-pct {
+    font-size: 12px;
+    min-width: 34px;
+  }
+
+  .fhud-status-line {
+    padding-left: 44px;
+    font-size: 8px;
+  }
+
+  .fhud-radar-wrap {
+    width: 74px;
+    height: 74px;
+  }
+}

@@ -37,7 +37,6 @@ import {
 } from './flight/warpArrival.js';
 import {
   HyperspeedDrive,
-  HYPERSPEED_PHASE,
   HYPERSPEED_CHARGE_TIME,
   HYPERSPEED_DROP_TIME
 } from './flight/hyperspeed.js';
@@ -47,6 +46,9 @@ import { SoundEngine } from './audio/soundEngine.js';
 import { PerfOverlay } from './debug/perfOverlay.js';
 import { disposeGroupResources } from './rendering/disposeGroupResources.js';
 import { createMainMenu } from './ui/mainMenu.js';
+import { createFlightHud } from './ui/flightHud.js';
+import { createObjectInspector } from './ui/objectInspector.js';
+import { createPauseMenu } from './ui/pauseMenu.js';
 
 // Dark gothic grade: desaturated, crushed blacks, cold shadows / bone-tinted highlights,
 // heavy vignette and film grain. Applied after bloom so every sector shares the mood.
@@ -275,15 +277,6 @@ const warpArrival = new WarpArrivalEffect(scene, { duration: settings.warpDurati
 const sound = new SoundEngine({ enabled: settings.audio });
 const hyperspeed = new HyperspeedDrive(scene);
 
-// HUD tag text per hyperspeed phase (CSS class = phase name); empty = hidden
-const HYPER_HUD_LABELS = {
-  [HYPERSPEED_PHASE.IDLE]: '',
-  [HYPERSPEED_PHASE.CHARGING]: '// HYPER CHARGING',
-  [HYPERSPEED_PHASE.ENGAGED]: '// HYPERSPEED',
-  [HYPERSPEED_PHASE.RELEASING]: ''
-};
-let lastHyperHudPhase = HYPERSPEED_PHASE.IDLE;
-
 /** Drop out of hyperspeed instantly (map/ship change, leaving flight). */
 function resetHyperspeed() {
   hyperspeed.reset();
@@ -330,17 +323,104 @@ const hangarUI = document.getElementById('hangar-ui');
 const flightHUD = document.getElementById('flight-hud');
 const shipViewHUD = document.getElementById('shipview-hud');
 
-const hudCallsignEl = document.getElementById('hud-callsign');
-const hudSectorEl = document.getElementById('hud-sector');
 const hudSectorDotEl = document.getElementById('hud-sector-dot');
-const hudSpeedEl = document.getElementById('hud-speed');
-const hudThrottleFillEl = document.getElementById('hud-throttle-fill');
-const hudHyperEl = document.getElementById('hud-hyper');
 const flightReticleEl = document.getElementById('flight-reticle');
 const captureHintEl = document.getElementById('capture-hint');
 const RETICLE_AIM_RADIUS_PX = 120;
 const hudToastEl = document.getElementById('hud-toast');
 const touchControlsEl = document.getElementById('touch-controls');
+
+const flightHud = createFlightHud({
+  root: flightHUD,
+  crestMount: flightHUD.querySelector('.hud-top')
+});
+
+const objectInspector = createObjectInspector({
+  root: flightHUD,
+  initialOpen: true,
+  isBlocked: () =>
+    pauseMenu.isOpen() ||
+    !settingsModal.classList.contains('hidden') ||
+    !developerModal.classList.contains('hidden'),
+  onToggle: () => syncPauseMenuState()
+});
+
+let suppressPauseOnUnlock = false;
+function releaseFlightPointerLock() {
+  if (document.pointerLockElement === canvas) {
+    suppressPauseOnUnlock = true;
+    inputManager.releaseMouseCapture();
+  }
+}
+
+const pauseMenu = createPauseMenu({
+  onResume: () => {
+    if (!isMobile && appMode === 'flight') inputManager.requestMouseCapture();
+  },
+  onNextSector: () => {
+    sound.init();
+    pauseMenu.close();
+    selectSector(currentSectorIndex + 1, true, { syncUrl: true });
+  },
+  onToggleInvert: () => {
+    settings.invertY = !settings.invertY;
+    applyAllSettings({ syncUrl: true });
+  },
+  onToggleAudio: () => {
+    settings.audio = !settings.audio;
+    if (settings.audio) sound.init();
+    applyAllSettings({ syncUrl: true });
+  },
+  onToggleLabels: () => {
+    objectInspector.setToggledOn(!objectInspector.isToggledOn());
+  },
+  onToggleHud: () => {
+    settings.hud = !settings.hud;
+    syncHudVisibility();
+    syncUrlFromState();
+  },
+  onOpenSettings: () => openSettingsModal(),
+  onOpenDeveloper: () => openDeveloperModal(),
+  onReturnMenu: () => enterMenu({ syncUrl: true })
+});
+
+function syncPauseMenuState() {
+  pauseMenu.sync({
+    callsign: getShipConfig(currentShipId).callsign,
+    sector: currentSector,
+    invertY: settings.invertY,
+    audioOn: settings.audio && !sound.muted,
+    labelsOn: objectInspector.isToggledOn(),
+    hudOn: settings.hud
+  });
+}
+
+function openPauseMenu() {
+  if (appMode !== 'flight') return;
+  closeSettingsModal();
+  closeDeveloperModal();
+  releaseFlightPointerLock();
+  syncPauseMenuState();
+  pauseMenu.open();
+}
+
+// Exiting pointer lock via Escape during desktop flight opens the minimalist Pause Menu
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) {
+    suppressPauseOnUnlock = false;
+    return;
+  }
+  if (suppressPauseOnUnlock) {
+    suppressPauseOnUnlock = false;
+    return;
+  }
+  const modalOpen =
+    !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden');
+  if (appMode === 'flight' && !isMobile && !modalOpen && document.hasFocus() && !pauseMenu.isOpen()) {
+    syncPauseMenuState();
+    pauseMenu.open();
+  }
+});
 
 const btnSector = document.getElementById('btn-sector');
 const btnInvert = document.getElementById('btn-invert');
@@ -619,7 +699,8 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   settings.map = currentSector.id;
 
   applyAccentColor(currentSector.accent);
-  hudSectorEl.textContent = currentSector.name.toUpperCase();
+  flightHud.setSector(currentSector);
+  syncPauseMenuState();
   hudSectorDotEl.style.background = currentSector.accent;
   mainMenu?.render();
 
@@ -835,8 +916,9 @@ function renderDeveloperModalCards() {
 }
 
 function openDeveloperModal() {
+  pauseMenu.close();
   closeSettingsModal();
-  inputManager.releaseMouseCapture();
+  releaseFlightPointerLock();
   if (document.pointerLockElement === canvas) document.exitPointerLock?.();
   renderDeveloperModalCards();
   developerModal.classList.remove('hidden');
@@ -847,7 +929,8 @@ function closeDeveloperModal() {
 }
 
 function updateHangarSelectionUI() {
-  hudCallsignEl.textContent = getShipConfig(currentShipId).callsign;
+  flightHud.setShip(getShipConfig(currentShipId));
+  syncPauseMenuState();
   mainMenu?.render();
 }
 
@@ -898,9 +981,15 @@ const perf = new PerfOverlay({
 // ======================== SETTINGS APPLICATION & MODAL ========================
 function syncHudVisibility() {
   const showHud = settings.hud;
-  hangarUI.classList.toggle('hidden', !showHud || appMode !== 'menu');
+  hangarUI.classList.toggle('hidden', appMode !== 'menu');
   flightHUD.classList.toggle('hidden', !showHud || appMode !== 'flight');
   shipViewHUD.classList.toggle('hidden', !showHud || appMode !== 'shipview');
+  objectInspector.setEnabled(showHud && appMode === 'flight');
+  perf.setVisible(settings.perf && showHud, false);
+  if (!showHud) {
+    hudToastEl.classList.remove('visible');
+  }
+  syncPauseMenuState();
 }
 
 function syncShipViewHudControls() {
@@ -949,6 +1038,7 @@ function applyAllSettings({ syncUrl = false } = {}) {
   // Touch Controls
   touchControlsEl.classList.toggle('visible', settings.touchControls === 'on');
   touchControlsEl.classList.toggle('force-off', settings.touchControls === 'off');
+  flightHUD.classList.toggle('touch-active', settings.touchControls === 'on');
   btnTouchToggle.classList.toggle('active', settings.touchControls === 'on');
 
   // Audio
@@ -963,7 +1053,6 @@ function applyAllSettings({ syncUrl = false } = {}) {
   iconSoundOff.classList.toggle('hidden', !sound.muted);
 
   // Perf & HUD
-  perf.setVisible(settings.perf, false);
   syncHudVisibility();
 
   // Visuals & Ship View HUD
@@ -1000,7 +1089,8 @@ function applyAllSettings({ syncUrl = false } = {}) {
 }
 
 function openSettingsModal() {
-  inputManager.releaseMouseCapture();
+  pauseMenu.close();
+  releaseFlightPointerLock();
   if (document.pointerLockElement === canvas) document.exitPointerLock?.();
   updateSettingsUrlPreview();
   settingsModal.classList.remove('hidden');
@@ -1113,6 +1203,8 @@ function setCameraNearClip(near) {
 
 function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
   transitionId++;
+  pauseMenu.close();
+  releaseFlightPointerLock();
   closeSettingsModal();
   closeDeveloperModal();
   appMode = 'menu';
@@ -1145,6 +1237,7 @@ function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
 
 async function enterFlight({ syncUrl = true, captureMouse = false, announce = true, fromBoot = false } = {}) {
   const token = ++transitionId;
+  pauseMenu.close();
   closeSettingsModal();
   closeDeveloperModal();
   if (settings.audio) sound.init();
@@ -1227,9 +1320,7 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     composer.render();
   }
 
-  hangarUI.classList.add('hidden');
-  shipViewHUD.classList.add('hidden');
-  flightHUD.classList.toggle('hidden', !settings.hud);
+  syncHudVisibility();
 
   // Only attempt pointer lock synchronously when we didn't yield through an async loader
   if (!showLoader && captureMouse && !isMobile) {
@@ -1263,6 +1354,8 @@ async function enterDevView(
   const vizMeta = DEV_VISUALIZERS.find((v) => v.id === resolvedView) || DEV_VISUALIZERS[0];
 
   const token = ++transitionId;
+  pauseMenu.close();
+  releaseFlightPointerLock();
   closeSettingsModal();
   closeDeveloperModal();
 
@@ -1480,10 +1573,35 @@ window.addEventListener('keydown', (e) => {
       closeSettingsModal();
       return;
     }
+    if (pauseMenu.isOpen()) {
+      pauseMenu.close();
+      return;
+    }
+    if (appMode === 'flight' && !e.repeat) {
+      openPauseMenu();
+      return;
+    }
   }
 
   const modalOpen =
-    !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden');
+    pauseMenu.isOpen() ||
+    !settingsModal.classList.contains('hidden') ||
+    !developerModal.classList.contains('hidden');
+
+  if (
+    e.code === 'KeyU' &&
+    !e.repeat &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !modalOpen &&
+    appMode !== 'menu'
+  ) {
+    settings.hud = !settings.hud;
+    syncHudVisibility();
+    syncUrlFromState();
+    return;
+  }
 
   if (appMode === 'shipview' && !modalOpen && !e.repeat) {
     const presets = getVisualizerPresets(activeDevView);
@@ -1513,7 +1631,7 @@ window.addEventListener('keydown', (e) => {
 
 // ======================== INITIAL BOOT FROM URL ========================
 applyAccentColor(currentSector.accent);
-hudSectorEl.textContent = currentSector.name.toUpperCase();
+flightHud.setSector(currentSector);
 hudSectorDotEl.style.background = currentSector.accent;
 selectShip(currentShipId, { syncUrl: false });
 applyAllSettings({ syncUrl: false });
@@ -1599,6 +1717,8 @@ if (import.meta.env.DEV) {
     cameraRig,
     warpArrival,
     hyperspeed,
+    flightHud,
+    objectInspector,
     perf,
     getShip: () => activeShip,
     getTrails: () => activeTrails,
@@ -1694,11 +1814,6 @@ function animate() {
     if (hyperEvents.engaged) sound.playHyperspeedEngage();
     if (hyperEvents.released) sound.playHyperspeedRelease(HYPERSPEED_DROP_TIME);
     sound.updateHyperspeed(hyperState.level);
-    if (hyperState.phase !== lastHyperHudPhase) {
-      hudHyperEl.className = `hud-hyper ${hyperState.phase}`;
-      hudHyperEl.textContent = HYPER_HUD_LABELS[hyperState.phase];
-      lastHyperHudPhase = hyperState.phase;
-    }
 
     environment.update(dt, flight.position);
     const activeCollider = activeShip.getActiveCollider();
@@ -1714,17 +1829,16 @@ function animate() {
     }
     cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov, warpState, hyperState);
 
-    // Update HUD telemetry & subtle dynamic reticle
-    const displayKnots = Math.round((flight.speed + warpState.extraSpeed + hyperState.extraSpeed) * 10);
+    // Update Flight HUD telemetry, 3D radar, Object Inspector overlay & subtle dynamic reticle
     const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost, hyperState.throttleBoost);
-    hudSpeedEl.textContent = String(displayKnots);
-    hudThrottleFillEl.style.width = `${Math.round(visualThrottle * 100)}%`;
+    flightHud.update({ flight, warpState, hyperState, hyperspeed, environment, sector: currentSector });
+    objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
 
     const aim = inputManager.getMouseAim();
     const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
     const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
     const rScale = flight.isBoosting || warpState.active || hyperState.active ? 1.18 : 1.0;
-    captureHintEl.classList.toggle('visible', !isMobile && !aim);
+    captureHintEl.classList.toggle('visible', !isMobile && !aim && !pauseMenu.isOpen());
     flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
 
     // Sync ship transform, engine plumes, and ribbon contrails

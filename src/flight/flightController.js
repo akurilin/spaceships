@@ -210,12 +210,17 @@ export class FlightController {
       this.extraRollAngle = 0;
     }
 
-    // 5. Persistent throttle lever: W/S nudge it and it stays where you leave it
-    this.throttleSetting = THREE.MathUtils.clamp(
-      this.throttleSetting + (input.throttle || 0) * THROTTLE_LEVER_RATE * dt,
-      0,
-      1
-    );
+    // 5. Throttle lever: W accelerates up toward max speed; releasing W immediately returns
+    // the target back to standard cruise speed so the ship smoothly recedes to cruise.
+    // S (or X all-stop) still lets you slow down or stop below cruise.
+    const throttleInput = input.throttle || 0;
+    if (throttleInput > 0) {
+      this.throttleSetting = Math.min(1, this.throttleSetting + throttleInput * THROTTLE_LEVER_RATE * dt);
+    } else if (throttleInput < 0) {
+      this.throttleSetting = Math.max(0, this.throttleSetting + throttleInput * THROTTLE_LEVER_RATE * dt);
+    } else if (this.throttleSetting > THROTTLE_CRUISE) {
+      this.throttleSetting = THROTTLE_CRUISE;
+    }
     const s = this.throttleSetting;
     const targetSpeed =
       s < THROTTLE_CRUISE

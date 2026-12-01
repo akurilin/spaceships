@@ -1,0 +1,373 @@
+import * as THREE from 'three';
+import './flightHud.css';
+import { THROTTLE_CRUISE } from '../flight/flightController.js';
+import { HYPERSPEED_PHASE } from '../flight/hyperspeed.js';
+
+const SPEED_DISPLAY_SCALE = 10;
+const SEGMENT_COUNT = 10;
+const RADAR_CENTER = 54;
+const RADAR_RADIUS = 44;
+const RADAR_MAX_BLIP_R = 40;
+
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function formatSpeed(val) {
+  const n = Math.max(0, Math.round(val));
+  return n >= 10000 ? n.toLocaleString('en-US') : String(n);
+}
+
+function computeTargetSpeed(throttleSetting, cruiseSpeed, boostSpeed) {
+  const s = clamp01(throttleSetting);
+  if (s < THROTTLE_CRUISE) {
+    return (s / THROTTLE_CRUISE) * cruiseSpeed;
+  }
+  return cruiseSpeed + ((s - THROTTLE_CRUISE) / (1 - THROTTLE_CRUISE)) * (boostSpeed - cruiseSpeed);
+}
+
+/**
+ * Self-contained minimalist vector Flight HUD + circular 3D radar.
+ * Mounts directly into `#flight-hud` and exposes `setShip`, `setSector`, `update`, `dispose`.
+ */
+export function createFlightHud({ root, crestMount = null } = {}) {
+  if (!root) throw new Error('createFlightHud requires a root element');
+
+  // Compact mobile-only crest (hidden on desktop via CSS along with .hud-top)
+  let crestEl = null;
+  let crestCallsignEl = null;
+  let crestSectorEl = null;
+
+  if (crestMount) {
+    crestEl = document.createElement('div');
+    crestEl.className = 'fhud-crest';
+    crestEl.innerHTML = `
+      <span class="fhud-crest-callsign">WING-60</span>
+      <span class="fhud-crest-sep">/</span>
+      <span class="fhud-crest-sector">AURELIA ORBIT</span>
+    `;
+    crestCallsignEl = crestEl.querySelector('.fhud-crest-callsign');
+    crestSectorEl = crestEl.querySelector('.fhud-crest-sector');
+    crestMount.prepend(crestEl);
+  }
+
+  // Minimal floating vector instrumentation layer
+  const layerEl = document.createElement('div');
+  layerEl.className = 'fhud-layer';
+  layerEl.dataset.state = 'cruise';
+  layerEl.setAttribute('aria-label', 'Ship Flight Telemetry');
+
+  const segMarkup = Array.from(
+    { length: SEGMENT_COUNT },
+    () => `<span class="fhud-seg"><span class="fhud-seg-fill"></span></span>`
+  ).join('');
+
+  layerEl.innerHTML = `
+    <!-- Left: Vertical speed range ladder + digital speed readout -->
+    <div class="fhud-speed-cluster">
+      <div class="fhud-ladder" aria-hidden="true">
+        <span class="fhud-ladder-bound max">920</span>
+        <span class="fhud-ladder-bound min">0</span>
+        <div class="fhud-ladder-spine"></div>
+        <div class="fhud-ladder-fill"></div>
+        <div class="fhud-ladder-ticks">
+          <i class="major"></i>
+          <i></i>
+          <i></i>
+          <i></i>
+          <i class="major"></i>
+          <i></i>
+          <i></i>
+          <i></i>
+          <i class="major"></i>
+        </div>
+        <div class="fhud-ladder-cruise"></div>
+        <div class="fhud-ladder-target"></div>
+        <div class="fhud-ladder-needle"></div>
+      </div>
+      <div class="fhud-speed-text">
+        <span class="fhud-speed-num">420</span>
+        <span class="fhud-speed-unit">m/s</span>
+      </div>
+    </div>
+
+    <!-- Right: Slanted segmented meter (speed % of ship max / mini-warp charge & spool) -->
+    <div class="fhud-power-cluster">
+      <div class="fhud-power-row">
+        <span class="fhud-power-pct">46%</span>
+        <div class="fhud-segments" aria-hidden="true">${segMarkup}</div>
+      </div>
+      <div class="fhud-status-line"></div>
+    </div>
+
+    <!-- Bottom-center: Minimal circular 3D landmark radar -->
+    <div class="fhud-radar-wrap" aria-hidden="true">
+      <svg class="fhud-radar-svg" viewBox="0 0 108 108">
+        <circle class="fhud-radar-bg" cx="54" cy="54" r="44" />
+        <path class="fhud-radar-cone" d="M54,54 L23,23 M54,54 L85,23" />
+        <circle class="fhud-radar-ring" cx="54" cy="54" r="44" />
+        <line class="fhud-radar-tick" x1="54" y1="6" x2="54" y2="14" />
+        <line class="fhud-radar-tick" x1="54" y1="94" x2="54" y2="102" />
+        <line class="fhud-radar-tick" x1="6" y1="54" x2="14" y2="54" />
+        <line class="fhud-radar-tick" x1="94" y1="54" x2="102" y2="54" />
+        <g class="fhud-radar-blips"></g>
+        <circle class="fhud-radar-self" cx="54" cy="54" r="2.5" />
+      </svg>
+    </div>
+  `;
+  root.appendChild(layerEl);
+
+  const maxBoundEl = layerEl.querySelector('.fhud-ladder-bound.max');
+  const ladderFillEl = layerEl.querySelector('.fhud-ladder-fill');
+  const ladderCruiseEl = layerEl.querySelector('.fhud-ladder-cruise');
+  const ladderTargetEl = layerEl.querySelector('.fhud-ladder-target');
+  const ladderNeedleEl = layerEl.querySelector('.fhud-ladder-needle');
+  const speedNumEl = layerEl.querySelector('.fhud-speed-num');
+  const powerPctEl = layerEl.querySelector('.fhud-power-pct');
+  const segFills = [...layerEl.querySelectorAll('.fhud-seg-fill')];
+  const statusLineEl = layerEl.querySelector('.fhud-status-line');
+  const radarBlipsEl = layerEl.querySelector('.fhud-radar-blips');
+
+  // Reusable scratch math for 3D radar projection (zero per-frame GC)
+  const _invQuat = new THREE.Quaternion();
+  const _localVec = new THREE.Vector3();
+  const _sunDir = new THREE.Vector3();
+
+  let cruiseSpeed = 42;
+  let boostSpeed = 92;
+
+  let lastStateKey = '';
+  let lastSpeedStr = '';
+  let lastPctStr = '';
+  let lastStatusStr = '';
+
+  function setShip(shipConfig) {
+    if (!shipConfig) return;
+    if (crestCallsignEl) crestCallsignEl.textContent = shipConfig.callsign;
+    cruiseSpeed = shipConfig.handling?.cruiseSpeed || 42;
+    boostSpeed = shipConfig.handling?.boostSpeed || 92;
+
+    const cruisePct = clamp01(cruiseSpeed / boostSpeed) * 100;
+    ladderCruiseEl.style.bottom = `${cruisePct.toFixed(1)}%`;
+    maxBoundEl.textContent = String(Math.round(boostSpeed * SPEED_DISPLAY_SCALE));
+  }
+
+  function setSector(sector) {
+    if (!sector) return;
+    if (crestSectorEl) crestSectorEl.textContent = sector.name.toUpperCase();
+  }
+
+  function updateSegments(fraction) {
+    const f = clamp01(fraction) * SEGMENT_COUNT;
+    for (let i = 0; i < SEGMENT_COUNT; i++) {
+      const segFill = clamp01(f - i) * 100;
+      segFills[i].style.width = `${segFill.toFixed(1)}%`;
+    }
+  }
+
+  /**
+   * Projects world-space landmarks (planets, moons, primary star, megastructures)
+   * into the ship's local frame for the bottom-center circular radar.
+   */
+  function updateRadar(flight, environment, sector) {
+    if (!environment || !sector) return;
+
+    _invQuat.copy(flight.bodyQuaternion).invert();
+    const shipPos = flight.position;
+    const parts = [];
+
+    // Helper: project a relative vector into radar (x, y) where UP = ship forward (-Z)
+    const toRadarXY = (worldVec, isInfiniteDir = false) => {
+      _localVec.copy(worldVec);
+      if (!isInfiniteDir) _localVec.sub(shipPos);
+      const dist = _localVec.length();
+      if (dist < 1e-4) return null;
+      _localVec.applyQuaternion(_invQuat);
+
+      // Ship local axes: +X = right, +Y = up, -Z = forward
+      const nx = _localVec.x / dist;
+      const nz = _localVec.z / dist; // -1 = forward (top of radar), +1 = aft (bottom)
+
+      let radScale;
+      if (isInfiniteDir) {
+        radScale = RADAR_MAX_BLIP_R;
+      } else {
+        // Logarithmic distance compression so close structures & distant moons all read clearly
+        const normDist = Math.min(1, Math.log1p(dist / 180) / Math.log1p(3200 / 180));
+        radScale = 8 + normDist * (RADAR_MAX_BLIP_R - 10);
+      }
+
+      const rx = nx * radScale;
+      const ry = nz * radScale;
+      return {
+        x: RADAR_CENTER + rx,
+        y: RADAR_CENTER + ry
+      };
+    };
+
+    // 1. Primary Star / Sun (pinned cleanly on outer compass ring)
+    if (sector.sky?.sunDir) {
+      _sunDir.set(...sector.sky.sunDir).normalize();
+      const pt = toRadarXY(_sunDir, true);
+      if (pt) {
+        parts.push(
+          `<circle class="fhud-blip-star-halo" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.8" />`,
+          `<circle class="fhud-blip-star" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.2" />`
+        );
+      }
+    }
+
+    // 2. Planets & Moons
+    for (let i = 0; i < environment.celestials.length; i++) {
+      const c = environment.celestials[i];
+      const pt = toRadarXY(c.group.position, false);
+      if (!pt) continue;
+      if (c.spec.type === 'moon') {
+        parts.push(`<circle class="fhud-blip-moon" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.1" />`);
+      } else {
+        parts.push(`<circle class="fhud-blip-planet" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.4" />`);
+      }
+    }
+
+    // 3. Major Megastructures (Dead Ring Gates & Derelict Spinal Vessels)
+    for (let i = 0; i < environment.gates.length; i++) {
+      const pt = toRadarXY(environment.gates[i].group.position, false);
+      if (pt) {
+        parts.push(`<circle class="fhud-blip-structure" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.0" />`);
+      }
+    }
+    for (let i = 0; i < environment.derelicts.length; i++) {
+      const pt = toRadarXY(environment.derelicts[i].position, false);
+      if (pt) {
+        parts.push(`<circle class="fhud-blip-structure" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.3" />`);
+      }
+    }
+
+    radarBlipsEl.innerHTML = parts.join('');
+  }
+
+  function update({ flight, warpState, hyperState, hyperspeed, environment, sector }) {
+    if (!flight) return;
+
+    const cfgCruise = flight.config?.cruiseSpeed || cruiseSpeed;
+    const cfgBoost = flight.config?.boostSpeed || boostSpeed;
+    const extraWarp = (warpState?.extraSpeed || 0) + (hyperState?.extraSpeed || 0);
+    const totalSpeed = flight.speed + extraWarp;
+    const displaySpeed = totalSpeed * SPEED_DISPLAY_SCALE;
+
+    const targetSpeed = computeTargetSpeed(flight.throttleSetting, cfgCruise, cfgBoost);
+    const actualNorm = clamp01(flight.speed / cfgBoost);
+    const targetNorm = clamp01(targetSpeed / cfgBoost);
+
+    const hPhase = hyperState?.phase || HYPERSPEED_PHASE.IDLE;
+    const hCharge = hyperState?.charge || 0;
+    const hLevel = hyperState?.level || 0;
+    const hSpool = hyperspeed?.spool || 0;
+
+    let stateKey = 'cruise';
+    let statusText = '';
+    let pctText = `${Math.round(actualNorm * 100)}%`;
+    let segmentFraction = actualNorm;
+    let ladderNorm = actualNorm;
+
+    if (warpState?.active) {
+      const rem = clamp01(1 - (warpState.progress ?? 1));
+      stateKey = 'arrival';
+      statusText = 'WARP ARRIVAL';
+      pctText = `×${(totalSpeed / cfgBoost).toFixed(1)}`;
+      segmentFraction = rem;
+      ladderNorm = 1;
+    } else if (hPhase === HYPERSPEED_PHASE.CHARGING) {
+      const chargePct = Math.round(hCharge * 100);
+      stateKey = 'charging';
+      statusText = chargePct >= 82 ? 'MINI-WARP IMMINENT' : 'MINI-WARP CHARGING';
+      pctText = `${chargePct}%`;
+      segmentFraction = hCharge;
+    } else if (hPhase === HYPERSPEED_PHASE.ENGAGED) {
+      const mult = totalSpeed / cfgBoost;
+      const governed = hSpool > 0.25 && hLevel < hSpool * 0.86;
+      stateKey = governed ? 'governor' : 'warp';
+      statusText = governed
+        ? 'APPROACH GOVERNOR'
+        : hSpool < 0.92
+          ? 'ENGAGING MINI-WARP'
+          : 'MINI-WARP ACTIVE';
+      pctText = `×${mult.toFixed(1)}`;
+      segmentFraction = hLevel;
+      ladderNorm = 1;
+    } else if (hPhase === HYPERSPEED_PHASE.RELEASING) {
+      const mult = Math.max(1, totalSpeed / cfgBoost);
+      stateKey = 'warp';
+      statusText = 'EXITING MINI-WARP';
+      pctText = mult > 1.08 ? `×${mult.toFixed(1)}` : `${Math.round(actualNorm * 100)}%`;
+      segmentFraction = hLevel > 0.04 ? hLevel : actualNorm;
+      ladderNorm = clamp01(totalSpeed / cfgBoost);
+    } else {
+      const speedDelta = targetSpeed - flight.speed;
+      if (hCharge > 0.02) {
+        stateKey = 'cruise';
+        statusText = 'WARP ABORTED';
+        segmentFraction = hCharge;
+      } else if (flight.rollTimer > 0) {
+        stateKey = flight.isBoosting ? 'boost' : 'cruise';
+        statusText = 'ROLL';
+      } else if (flight.speed < 0.8 && flight.throttleSetting <= 0.01) {
+        stateKey = 'stopped';
+        statusText = 'ALL STOP';
+      } else if (flight.isBoosting) {
+        stateKey = 'boost';
+        statusText = 'AFTERBURN';
+      } else if (speedDelta < -3.5) {
+        stateKey = targetSpeed <= 0.5 ? 'stopped' : 'cruise';
+        statusText = targetSpeed <= 0.5 ? 'BRAKING' : 'DECELERATING';
+      } else if (speedDelta > 3.5) {
+        stateKey = 'cruise';
+        statusText = 'ACCELERATING';
+      } else if (flight.speed < cfgCruise * 0.45) {
+        stateKey = 'cruise';
+        statusText = 'LOW THRUST';
+      } else {
+        stateKey = 'cruise';
+        statusText = '';
+      }
+    }
+
+    if (stateKey !== lastStateKey) {
+      layerEl.dataset.state = stateKey;
+      lastStateKey = stateKey;
+    }
+    const speedStr = formatSpeed(displaySpeed);
+    if (speedStr !== lastSpeedStr) {
+      speedNumEl.textContent = speedStr;
+      lastSpeedStr = speedStr;
+    }
+    if (pctText !== lastPctStr) {
+      powerPctEl.textContent = pctText;
+      lastPctStr = pctText;
+    }
+    if (statusText !== lastStatusStr) {
+      statusLineEl.textContent = statusText;
+      lastStatusStr = statusText;
+    }
+
+    const ladderPct = (ladderNorm * 100).toFixed(2);
+    ladderFillEl.style.height = `${ladderPct}%`;
+    ladderNeedleEl.style.bottom = `${ladderPct}%`;
+    ladderTargetEl.style.bottom = `${(targetNorm * 100).toFixed(2)}%`;
+
+    updateSegments(segmentFraction);
+    updateRadar(flight, environment, sector);
+  }
+
+  function dispose() {
+    layerEl.remove();
+    crestEl?.remove();
+  }
+
+  return {
+    setShip,
+    setSector,
+    update,
+    dispose
+  };
+}

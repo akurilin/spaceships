@@ -1,0 +1,118 @@
+/* =====================================================================
+   OBJECT INSPECTOR — Minimalist Diegetic Object Markers (Toggle with [I])
+   Completely self-contained; imported only by src/ui/objectInspector.js.
+   Delete objectInspector.js + objectInspector.css to remove cleanly.
+   ===================================================================== */
+
+.oi-root {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.oi-root.is-active {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Individual compact marker anchored directly at the object's screen center */
+.oi-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.9));
+}
+
+/* Flip label to the left of the diamond when near the right viewport edge */
+.oi-marker.is-left {
+  flex-direction: row-reverse;
+}
+
+/* Small crisp open split-diamond centered on the object */
+.oi-glyph {
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.oi-marker.is-left .oi-glyph {
+  margin-left: 0;
+  margin-right: -7px;
+}
+
+.oi-glyph path {
+  fill: none;
+  stroke: rgba(242, 246, 250, 0.88);
+  stroke-width: 1.1;
+}
+
+.oi-marker[data-kind='star'] .oi-glyph path {
+  stroke: #ffe8a8;
+}
+
+.oi-marker[data-kind='planet'] .oi-glyph path {
+  stroke: color-mix(in srgb, var(--accent) 55%, #f2f6fa 45%);
+}
+
+/* Compact 2-line label: Name / hairline / Subtitle · Distance */
+.oi-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: nowrap;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 1),
+    0 0 8px rgba(0, 0, 0, 0.9);
+}
+
+.oi-marker.is-left .oi-label {
+  align-items: flex-end;
+}
+
+.oi-name {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(244, 247, 250, 0.92);
+  line-height: 1.2;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(235, 242, 248, 0.36);
+}
+
+.oi-marker[data-kind='star'] .oi-name {
+  border-bottom-color: rgba(255, 232, 168, 0.5);
+}
+
+.oi-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(232, 240, 248, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+
+.oi-meta-sep {
+  opacity: 0.45;
+}
+
+.oi-dist {
+  color: rgba(240, 245, 250, 0.78);
+}
