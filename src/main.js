@@ -1837,7 +1837,7 @@ function animate() {
     const aim = inputManager.getMouseAim();
     const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
     const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
-    const rScale = flight.isBoosting || warpState.active || hyperState.active ? 1.18 : 1.0;
+    const rScale = 1.0 + Math.max(flight.boostFactor, warpState.active || hyperState.active ? 1 : 0) * 0.16;
     captureHintEl.classList.toggle('visible', !isMobile && !aim && !pauseMenu.isOpen());
     flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
 

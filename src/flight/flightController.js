@@ -5,11 +5,17 @@ import * as THREE from 'three';
 export const THROTTLE_CRUISE = 0.45;
 // Lever travel per second while W/S is held (full sweep 0→1 in ~1.4s)
 const THROTTLE_LEVER_RATE = 0.7;
-// Speed easing toward the throttle target (1/s): speeding up vs slowing down
+// Exponential return rate (1/s) for throttleSetting easing back to THROTTLE_CRUISE after releasing W
+const THROTTLE_RETURN_RATE = 1.05;
+// Speed easing toward the throttle target (1/s): speeding up, active braking (S/X), vs coasting down from W
 const ACCEL_RESPONSE = 3.2;
 const DECEL_RESPONSE = 1.6;
+const COAST_DECEL_RESPONSE = 0.92;
 // Below this speed (units/s) with the lever at zero, the ship is considered fully stopped
 const STOP_SNAP_SPEED = 0.05;
+// Snap thresholds so exponential coast-down settles cleanly to exact cruise speed
+const CRUISE_SNAP_THROTTLE = 0.002;
+const CRUISE_SNAP_SPEED = 0.12;
 // Lever position above which we treat the ship as boosting (camera FOV kick, reticle)
 export const BOOST_THRESHOLD = 0.85;
 // Lateral strafe speed (A/D) as a fraction of cruise speed, plus visual lean into the slide
@@ -210,16 +216,24 @@ export class FlightController {
       this.extraRollAngle = 0;
     }
 
-    // 5. Throttle lever: W accelerates up toward max speed; releasing W immediately returns
-    // the target back to standard cruise speed so the ship smoothly recedes to cruise.
-    // S (or X all-stop) still lets you slow down or stop below cruise.
+    // 5. Throttle lever: W accelerates up toward max speed; releasing W smoothly relaxes
+    // throttleSetting back to THROTTLE_CRUISE so speed coasts down along a gentle S-curve
+    // with zero initial jerk. S (or X all-stop) still brakes responsively below cruise.
     const throttleInput = input.throttle || 0;
+    let coastingToCruise = false;
     if (throttleInput > 0) {
       this.throttleSetting = Math.min(1, this.throttleSetting + throttleInput * THROTTLE_LEVER_RATE * dt);
     } else if (throttleInput < 0) {
       this.throttleSetting = Math.max(0, this.throttleSetting + throttleInput * THROTTLE_LEVER_RATE * dt);
     } else if (this.throttleSetting > THROTTLE_CRUISE) {
-      this.throttleSetting = THROTTLE_CRUISE;
+      coastingToCruise = true;
+      this.throttleSetting +=
+        (THROTTLE_CRUISE - this.throttleSetting) * (1 - Math.exp(-THROTTLE_RETURN_RATE * dt));
+      if (this.throttleSetting - THROTTLE_CRUISE < CRUISE_SNAP_THROTTLE) {
+        this.throttleSetting = THROTTLE_CRUISE;
+      }
+    } else if (this.throttleSetting === THROTTLE_CRUISE && this.speed > cfg.cruiseSpeed) {
+      coastingToCruise = true;
     }
     const s = this.throttleSetting;
     const targetSpeed =
@@ -227,11 +241,23 @@ export class FlightController {
         ? THREE.MathUtils.lerp(0, cfg.cruiseSpeed, s / THROTTLE_CRUISE)
         : THREE.MathUtils.lerp(cfg.cruiseSpeed, cfg.boostSpeed, (s - THROTTLE_CRUISE) / (1 - THROTTLE_CRUISE));
 
-    // Slowing down is gentler than speeding up so the ship glides to a halt
-    const accelRate = targetSpeed > this.speed ? ACCEL_RESPONSE : DECEL_RESPONSE;
+    // Coasting back down to cruise uses a relaxed deceleration curve; active braking (S/X) stays snappy
+    const accelRate =
+      targetSpeed > this.speed
+        ? ACCEL_RESPONSE
+        : coastingToCruise
+          ? COAST_DECEL_RESPONSE
+          : DECEL_RESPONSE;
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-accelRate * dt));
-    // Exponential easing never quite reaches zero; snap so "stopped" really means stopped
+    // Exponential easing never quite reaches exact targets; snap cleanly at stop or cruise
     if (targetSpeed === 0 && this.speed < STOP_SNAP_SPEED) this.speed = 0;
+    if (
+      coastingToCruise &&
+      this.throttleSetting === THROTTLE_CRUISE &&
+      Math.abs(this.speed - cfg.cruiseSpeed) < CRUISE_SNAP_SPEED
+    ) {
+      this.speed = cfg.cruiseSpeed;
+    }
     this.throttleNorm += (s - this.throttleNorm) * (1 - Math.exp(-5.0 * dt));
 
     // 6. Compose orientation & integrate fluid velocity with light momentum drift
@@ -378,6 +404,12 @@ export class FlightController {
 
   get isBoosting() {
     return this.throttleSetting > BOOST_THRESHOLD;
+  }
+
+  /** Continuous 0..1 fraction of current speed above standard cruise toward max sublight speed. */
+  get boostFactor() {
+    const span = Math.max(1e-3, this.config.boostSpeed - this.config.cruiseSpeed);
+    return THREE.MathUtils.clamp((this.speed - this.config.cruiseSpeed) / span, 0, 1);
   }
 
   getForward(target = new THREE.Vector3()) {

@@ -27,6 +27,7 @@ export class CameraRig {
     this.currentLook = new THREE.Vector3(0, 0, 20);
     this.currentUp = new THREE.Vector3(0, 1, 0);
     this.currentFov = 54;
+    this.smoothBoost = 0;
 
     this._desiredPos = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
@@ -69,6 +70,7 @@ export class CameraRig {
     const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
     this.smoothZoomOffset = this.zoomOffset;
+    this.smoothBoost = flight.boostFactor ?? 0;
     this.currentPos
       .copy(flight.position)
       .addScaledVector(this._shipForward, -followDist)
@@ -149,12 +151,18 @@ export class CameraRig {
 
       this.smoothZoomOffset += (this.zoomOffset - this.smoothZoomOffset) * (1 - Math.exp(-9.0 * dt));
 
+      // Continuous speed-driven boost factor (eases out gently so releasing W never jerks the camera)
+      const rawBoost = flight.boostFactor ?? (isBoosting ? 1 : 0);
+      const boostEaseRate = rawBoost > this.smoothBoost ? 3.2 : 1.65;
+      this.smoothBoost += (rawBoost - this.smoothBoost) * (1 - Math.exp(-boostEaseRate * dt));
+      const boostCurve = this.smoothBoost * this.smoothBoost * (3 - 2 * this.smoothBoost);
+
       const warpFovKick = warpActive ? warpState.fovKick || 0 : 0;
       const hyperActive = Boolean(hyperState && hyperState.active);
       const hyperFovKick = hyperActive ? hyperState.fovKick : 0;
       const warpShake = (warpActive ? warpState.shake || 0 : 0) + (hyperActive ? hyperState.shake : 0);
       const boostPull =
-        (isBoosting ? 2.8 : 0) +
+        boostCurve * 2.8 +
         (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0) +
         (hyperActive ? hyperState.pullBack : 0);
       const followDist = Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull);
@@ -173,8 +181,9 @@ export class CameraRig {
         .addScaledVector(this._shipRight, turnSideOffset);
 
       // Subtle micro-vibration during full afterburner boost or warp-exit deceleration
-      if (isBoosting || warpShake > 0.01) {
-        const shake = (isBoosting ? 0.08 : 0) + warpShake * 0.55;
+      const boostShake = boostCurve * boostCurve * 0.08;
+      if (boostShake > 0.002 || warpShake > 0.01) {
+        const shake = boostShake + warpShake * 0.55;
         this._desiredPos.x += Math.sin(time * 47.0) * shake;
         this._desiredPos.y += Math.cos(time * 53.0) * shake;
       }
@@ -198,7 +207,7 @@ export class CameraRig {
 
       this._desiredUp.copy(this._shipUp);
 
-      const targetFov = (isBoosting ? baseFov + 13 : baseFov) + portraitFactor * 9 + warpFovKick + hyperFovKick;
+      const targetFov = baseFov + boostCurve * 13 + portraitFactor * 9 + warpFovKick + hyperFovKick;
       const fovRate = warpActive
         ? THREE.MathUtils.lerp(CHASE_FOV_SMOOTHING, warpState.fovSettleRate ?? 6.0, warpBlend)
         : hyperActive
