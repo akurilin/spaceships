@@ -46,6 +46,7 @@ import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { PerfOverlay } from './debug/perfOverlay.js';
 import { disposeGroupResources } from './rendering/disposeGroupResources.js';
+import { createMainMenu } from './ui/mainMenu.js';
 
 // Dark gothic grade: desaturated, crushed blacks, cold shadows / bone-tinted highlights,
 // heavy vignette and film grain. Applied after bloom so every sector shares the mood.
@@ -321,24 +322,13 @@ function armWarpArrival() {
 }
 
 let appMode = 'menu'; // 'menu' | 'flight' | 'shipview'
+let mainMenu = null; // created once the modals + selection handlers exist (see BUTTON & HOTKEY BINDINGS)
 let activeShowcaseShipId = settings.ship;
 
 // ======================== UI DOM REFERENCES ========================
 const hangarUI = document.getElementById('hangar-ui');
 const flightHUD = document.getElementById('flight-hud');
 const shipViewHUD = document.getElementById('shipview-hud');
-const hangarSectorsEl = document.getElementById('hangar-sectors');
-const shipCardsEl = document.getElementById('ship-cards');
-const selectedCallsignEl = document.getElementById('selected-callsign');
-const selectedNameEl = document.getElementById('selected-name');
-const selectedLoreEl = document.getElementById('selected-lore');
-const selectedStatsEl = document.getElementById('selected-stats');
-const selectedSectorSubEl = document.getElementById('selected-sector-sub');
-const selectedMapDescEl = document.getElementById('selected-map-desc');
-const menuPlaySummaryEl = document.getElementById('menu-play-summary');
-const launchBtn = document.getElementById('launch-btn');
-const developerBtn = document.getElementById('developer-btn');
-const menuSettingsBtn = document.getElementById('menu-settings-btn');
 
 const hudCallsignEl = document.getElementById('hud-callsign');
 const hudSectorEl = document.getElementById('hud-sector');
@@ -631,17 +621,7 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   applyAccentColor(currentSector.accent);
   hudSectorEl.textContent = currentSector.name.toUpperCase();
   hudSectorDotEl.style.background = currentSector.accent;
-  if (selectedSectorSubEl) {
-    selectedSectorSubEl.textContent = currentSector.subtitle.toUpperCase();
-  }
-  if (selectedMapDescEl) {
-    selectedMapDescEl.textContent = currentSector.description || '';
-  }
-  updateMenuPlaySummary();
-
-  document.querySelectorAll('.sector-pill').forEach((el, idx) => {
-    el.classList.toggle('active', idx === currentSectorIndex);
-  });
+  mainMenu?.render();
 
   if (needsHeavyRebuild) {
     const token = ++transitionId;
@@ -684,53 +664,6 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   }
   if (syncUrl) syncUrlFromState();
 }
-
-function updateMenuPlaySummary() {
-  if (!menuPlaySummaryEl) return;
-  const cfg = getShipConfig(currentShipId);
-  menuPlaySummaryEl.textContent = `${cfg.callsign} · ${currentSector.name.toUpperCase()}`;
-}
-
-// Populate Main Menu Map Cards
-MAPS.forEach((map, idx) => {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'sector-pill' + (idx === currentSectorIndex ? ' active' : '');
-  btn.dataset.mapId = map.id;
-  btn.innerHTML = `
-    <span class="map-card-top">
-      <span class="map-card-title-group">
-        <span class="sector-dot" style="background:${map.accent}"></span>
-        <span>${map.name}</span>
-      </span>
-      ${map.tag ? `<span class="map-card-tag">${map.tag}</span>` : ''}
-    </span>
-    <span class="map-card-sub">${map.subtitle}</span>
-  `;
-  btn.addEventListener('click', () => {
-    sound.init();
-    selectSector(idx, false, { syncUrl: true });
-  });
-  hangarSectorsEl.appendChild(btn);
-});
-
-// Populate Main Menu Ship Cards
-SHIP_ROSTER.forEach((ship) => {
-  const card = document.createElement('button');
-  card.type = 'button';
-  card.className = 'ship-card';
-  card.dataset.shipId = ship.id;
-  card.style.setProperty('--card-accent', ship.accent);
-  card.innerHTML = `
-    <span class="card-callsign">${ship.callsign}</span>
-    <span class="card-sub">${ship.name}</span>
-  `;
-  card.addEventListener('click', () => {
-    sound.init();
-    selectShip(ship.id, { syncUrl: true });
-  });
-  shipCardsEl.appendChild(card);
-});
 
 // Populate Developer Visualizer Quick-Focus Bar dynamically per active visualizer
 function getVisualizerPresets(viewId) {
@@ -914,30 +847,8 @@ function closeDeveloperModal() {
 }
 
 function updateHangarSelectionUI() {
-  const cfg = getShipConfig(currentShipId);
-  selectedCallsignEl.textContent = cfg.callsign;
-  selectedNameEl.textContent = cfg.name.toUpperCase();
-  selectedLoreEl.textContent = cfg.lore;
-  hudCallsignEl.textContent = cfg.callsign;
-  updateMenuPlaySummary();
-
-  selectedStatsEl.innerHTML = [
-    ['SPD', cfg.stats.speed],
-    ['AGL', cfg.stats.agility],
-    ['STB', cfg.stats.stability]
-  ]
-    .map(
-      ([label, val]) => `
-      <div class="stat-item">
-        <div class="stat-label"><span>${label}</span><span>${val}</span></div>
-        <div class="stat-bar"><div class="stat-fill" style="width:${val}%"></div></div>
-      </div>`
-    )
-    .join('');
-
-  document.querySelectorAll('.ship-card').forEach((card) => {
-    card.classList.toggle('active', card.dataset.shipId === cfg.id);
-  });
+  hudCallsignEl.textContent = getShipConfig(currentShipId).callsign;
+  mainMenu?.render();
 }
 
 // ======================== INPUT MANAGER & GHOST CAMERA ========================
@@ -1225,9 +1136,9 @@ function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
   inputManager.setMode('none');
   sound.update(0, false);
 
-  updateHangarSelectionUI();
   syncHudVisibility();
   hangarUI.classList.remove('exiting');
+  mainMenu.show();
 
   if (syncUrl) syncUrlFromState();
 }
@@ -1466,9 +1377,27 @@ async function enterShipView({
 }
 
 // ======================== BUTTON & HOTKEY BINDINGS ========================
-launchBtn.addEventListener('click', () => enterFlight({ syncUrl: true, captureMouse: true, announce: true }));
-developerBtn.addEventListener('click', openDeveloperModal);
-menuSettingsBtn.addEventListener('click', openSettingsModal);
+// Created before the global hotkey listener so the menu sees Escape while a modal is still open
+// (and leaves it to the modal) instead of after the modal has already closed.
+mainMenu = createMainMenu({
+  root: hangarUI,
+  maps: MAPS,
+  ships: SHIP_ROSTER,
+  getState: () => ({ mapIndex: currentSectorIndex, shipId: currentShipId }),
+  onSelectMap: (idx) => {
+    sound.init();
+    selectSector(idx, false, { syncUrl: true });
+  },
+  onSelectShip: (shipId) => {
+    sound.init();
+    selectShip(shipId, { syncUrl: true });
+  },
+  onLaunch: () => enterFlight({ syncUrl: true, captureMouse: true, announce: true }),
+  onSettings: openSettingsModal,
+  onDeveloper: openDeveloperModal,
+  isBlocked: () =>
+    !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden')
+});
 
 devCloseBtn.addEventListener('click', closeDeveloperModal);
 devDoneBtn.addEventListener('click', closeDeveloperModal);
@@ -1586,12 +1515,6 @@ window.addEventListener('keydown', (e) => {
 applyAccentColor(currentSector.accent);
 hudSectorEl.textContent = currentSector.name.toUpperCase();
 hudSectorDotEl.style.background = currentSector.accent;
-if (selectedSectorSubEl) {
-  selectedSectorSubEl.textContent = currentSector.subtitle.toUpperCase();
-}
-if (selectedMapDescEl) {
-  selectedMapDescEl.textContent = currentSector.description || '';
-}
 selectShip(currentShipId, { syncUrl: false });
 applyAllSettings({ syncUrl: false });
 
