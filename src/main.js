@@ -24,7 +24,7 @@ import {
 } from './world/devShowcases.js';
 import { DynamicLightingRig } from './world/dynamicLighting.js';
 import { SHIP_ROSTER, buildSpaceship } from './ships/shipBuilder.js';
-import { EngineRibbonTrail } from './ships/exhaustEffects.js';
+import { EngineRibbonTrail, enginePlumeLevel } from './ships/exhaustEffects.js';
 import { FlightController } from './flight/flightController.js';
 import { CameraRig } from './flight/cameraRig.js';
 import {
@@ -2011,6 +2011,8 @@ function animate() {
 
     // Update Flight HUD telemetry, 3D radar, Object Inspector overlay & subtle dynamic reticle
     const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost, hyperState.throttleBoost);
+    // Plumes stay restrained at cruise and flare toward full throttle / warp (audio uses the raw lever)
+    const plumeLevel = enginePlumeLevel(visualThrottle);
     flightHud.update({ flight, warpState, hyperState, hyperspeed, environment, sector: currentSector });
     objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
 
@@ -2024,7 +2026,7 @@ function animate() {
     // Sync ship transform, engine plumes, and ribbon contrails
     activeShip.group.position.copy(flight.position);
     activeShip.group.quaternion.copy(flight.quaternion);
-    activeShip.update(dt, visualThrottle);
+    activeShip.update(dt, plumeLevel);
     activeShip.group.updateMatrixWorld(true);
 
     for (const item of activeTrails) {
@@ -2034,7 +2036,7 @@ function animate() {
         _tmpWorldPos,
         _tmpAftDir,
         camera.position,
-        visualThrottle,
+        plumeLevel,
         dt,
         null
       );

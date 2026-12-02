@@ -10,6 +10,18 @@ const CHASE_UP_SMOOTHING = 3.2;
 const CHASE_FOV_SMOOTHING = 4.5;
 const WARP_POS_SMOOTHING = 11.5;
 const WARP_LOOK_SMOOTHING = 12.0;
+/*
+ * Chase framing — exactly two resting framings:
+ *
+ *   flight (any speed)  followDist + cruise trail          e.g. 15.8 + 42/4.2 = 25.8 behind
+ *   mini-warp           + WARP_EXTRA_PULLBACK + boost trail e.g. + 2.8 + (92−42)/4.2 ≈ 40.5
+ *
+ * The exponential follow lags by speed / stiffness, which used to pull the camera ~12 u further
+ * back at full throttle than at cruise. Velocity feed-forward cancels that lag, then a constant
+ * trail equal to the ship's cruise lag keeps the familiar regular-speed framing. Mini-warp
+ * eases out to what full throttle used to look like (old boost pullback + old boost lag).
+ */
+const WARP_EXTRA_PULLBACK = 2.8;
 const MIN_ZOOM_OFFSET = -8.5; // close-up inspection behind the ship
 const MAX_ZOOM_OFFSET = 26.0; // wide panoramic pull-back
 
@@ -66,7 +78,8 @@ export class CameraRig {
     this._shipForward.set(0, 0, -1).applyQuaternion(flight.bodyQuaternion);
     this._shipUp.set(0, 1, 0).applyQuaternion(flight.bodyQuaternion);
 
-    const followDist = Math.max(6.5, 15.8 + this.zoomOffset + portraitFactor * 13.0 + warpPullBack);
+    const cruiseTrail = (flight.config?.cruiseSpeed ?? 0) / CHASE_POS_SMOOTHING;
+    const followDist = Math.max(6.5, 15.8 + this.zoomOffset + portraitFactor * 13.0 + warpPullBack) + cruiseTrail;
     const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
     this.smoothZoomOffset = this.zoomOffset;
@@ -106,6 +119,11 @@ export class CameraRig {
   shiftFrame(delta) {
     this.currentPos.add(delta);
     this.currentLook.add(delta);
+  }
+
+  /** Chase position stiffness (1/s): stiffer right after warp-in, normal chase otherwise. */
+  _chasePosSmooth(warpBlend) {
+    return THREE.MathUtils.lerp(CHASE_POS_SMOOTHING, WARP_POS_SMOOTHING, warpBlend);
   }
 
   update(dt, time, flight, isBoosting = false, baseFov = 58, warpState = null, hyperState = null) {
@@ -161,11 +179,17 @@ export class CameraRig {
       const hyperActive = Boolean(hyperState && hyperState.active);
       const hyperFovKick = hyperActive ? hyperState.fovKick : 0;
       const warpShake = (warpActive ? warpState.shake || 0 : 0) + (hyperActive ? hyperState.shake : 0);
-      const boostPull =
-        boostCurve * 2.8 +
-        (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0) +
-        (hyperActive ? hyperState.pullBack : 0);
-      const followDist = Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull);
+      // Two framings only (see top of file): flight keeps one distance & FOV at every speed
+      // (engine plumes sell speed instead); mini-warp eases out with hyperState.level.
+      // Warp-in arrival adds its own brief emergence pull on top.
+      const cruiseSpeed = flight.config?.cruiseSpeed ?? 0;
+      const boostSpeed = flight.config?.boostSpeed ?? cruiseSpeed;
+      const cruiseTrail = cruiseSpeed / CHASE_POS_SMOOTHING;
+      const warpLevel = hyperActive ? hyperState.level : 0;
+      const warpPull = warpLevel * (WARP_EXTRA_PULLBACK + (boostSpeed - cruiseSpeed) / CHASE_POS_SMOOTHING);
+      const boostPull = (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0) + warpPull;
+      const followDist =
+        Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull) + cruiseTrail;
       const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
       // Subtle turn lead offset so the ship shifts slightly opposite the turn direction
@@ -179,6 +203,11 @@ export class CameraRig {
         .addScaledVector(this._shipForward, -followDist)
         .addScaledVector(this._shipUp, followHeight + pitchVertOffset)
         .addScaledVector(this._shipRight, turnSideOffset);
+      // Velocity feed-forward: lead the target by v / stiffness so the follow lag no longer
+      // grows with speed (the constant cruise trail above stands in for it)
+      if (flight.velocity) {
+        this._desiredPos.addScaledVector(flight.velocity, 1 / this._chasePosSmooth(warpBlend));
+      }
 
       // Subtle micro-vibration during full afterburner boost or warp-exit deceleration
       const boostShake = boostCurve * boostCurve * 0.08;
@@ -207,7 +236,7 @@ export class CameraRig {
 
       this._desiredUp.copy(this._shipUp);
 
-      const targetFov = baseFov + boostCurve * 13 + portraitFactor * 9 + warpFovKick + hyperFovKick;
+      const targetFov = baseFov + portraitFactor * 9 + warpFovKick + hyperFovKick;
       const fovRate = warpActive
         ? THREE.MathUtils.lerp(CHASE_FOV_SMOOTHING, warpState.fovSettleRate ?? 6.0, warpBlend)
         : hyperActive
@@ -218,8 +247,7 @@ export class CameraRig {
 
     // Follow lag (1/s): faster catch-up at warp emergence, eased smoothly back to normal chase
     // stiffness before t = 1 so steady-state lag never overshoots or snaps when warp finishes
-    const posSmooth =
-      this.mode === 'hangar' ? 4.5 : THREE.MathUtils.lerp(CHASE_POS_SMOOTHING, WARP_POS_SMOOTHING, warpBlend);
+    const posSmooth = this.mode === 'hangar' ? 4.5 : this._chasePosSmooth(warpBlend);
     const lookSmooth =
       this.mode === 'hangar' ? 5.5 : THREE.MathUtils.lerp(CHASE_LOOK_SMOOTHING, WARP_LOOK_SMOOTHING, warpBlend);
     this.currentPos.lerp(this._desiredPos, 1 - Math.exp(-posSmooth * dt));

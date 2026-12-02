@@ -1,4 +1,22 @@
 import * as THREE from 'three';
+import { THROTTLE_CRUISE } from '../flight/flightController.js';
+
+/*
+ * Plume level from the throttle lever: engines run restrained at cruise and flare toward full
+ * throttle / warp, since the camera no longer zooms out to sell speed.
+ *
+ *   lever   0 ─────── cruise (0.45) ─────────────── 1
+ *   plume   0 ─────── 0.28 ───── eases in ─────────── 1   (u^1.6 above cruise)
+ */
+const CRUISE_PLUME_LEVEL = 0.28;
+const BOOST_FLARE_EXPONENT = 1.6;
+
+export function enginePlumeLevel(throttle) {
+  const t = THREE.MathUtils.clamp(throttle, 0, 1);
+  if (t <= THROTTLE_CRUISE) return (t / THROTTLE_CRUISE) * CRUISE_PLUME_LEVEL;
+  const u = (t - THROTTLE_CRUISE) / (1 - THROTTLE_CRUISE);
+  return CRUISE_PLUME_LEVEL + (1 - CRUISE_PLUME_LEVEL) * Math.pow(u, BOOST_FLARE_EXPONENT);
+}
 
 /*
  * Thruster exhaust, modelled on the concept art (e.g. HX_MmulW4AAHWIG, HX_J6_iX0AE9BR2):

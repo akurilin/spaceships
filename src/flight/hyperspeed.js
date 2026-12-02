@@ -60,8 +60,9 @@ const STREAK_SEED = 4242;
 const CHARGE_RUSH_SPEED = 40.0; // Streak slide speed while charging (local u/s)
 const CRUISE_RUSH_SPEED = 320.0; // Streak slide speed at full hyperspeed
 const CHARGE_FOV_PULL = 5.0; // Degrees the FOV narrows ("inhales") while charging
-const PEAK_FOV_KICK = 24.0; // Degrees of extra FOV at full hyperspeed
-const CAMERA_PULLBACK = 3.5; // Extra chase distance at full hyperspeed
+// Warp framing = the old full-throttle framing (flight itself no longer zooms out with speed):
+// +13° FOV here; the matching chase distance is applied by cameraRig.js from `level`
+const PEAK_FOV_KICK = 13.0; // Degrees of extra FOV at full hyperspeed
 const CHARGE_SHAKE = 0.14; // Camera tremor at full charge
 const CRUISE_SHAKE = 0.05; // Residual rumble while cruising
 const FOV_SETTLE_RATE = 5.0; // 1/s camera FOV easing while hyperspeed is active
@@ -71,9 +72,8 @@ const FOV_SETTLE_RATE = 5.0; // 1/s camera FOV easing while hyperspeed is active
 // between worlds (0.1c+) gets the full hyperspace tunnel. e.g. 5,000 km/s → 0, 0.15c → 1
 const CRUISE_VFX_START_SPEED = 500_000;
 const CRUISE_VFX_FULL_SPEED = 0.15 * SPEED_OF_LIGHT_UPS;
-const INTERPLANETARY_FOV_KICK = 7.0; // Degrees on top of PEAK_FOV_KICK at full cruise tier
+// Cruise tier changes VFX & shake only — camera framing stays at the warp framing
 const INTERPLANETARY_SHAKE = 0.05;
-const INTERPLANETARY_PULLBACK = 2.0;
 const CRUISE_STREAK_COUNT = 220;
 const CRUISE_STREAK_SEED = 9191;
 const CRUISE_RUSH = 900.0; // Outer streak layer slide speed at full cruise
@@ -131,7 +131,6 @@ export class HyperspeedDrive {
       cruise: 0, // 0..1 interplanetary cruise VFX tier (see CRUISE_VFX_*)
       fovKick: 0,
       shake: 0,
-      pullBack: 0,
       fovSettleRate: FOV_SETTLE_RATE,
       throttleBoost: 0,
       delta: new THREE.Vector3(), // world displacement applied to the ship this frame
@@ -173,7 +172,6 @@ export class HyperspeedDrive {
     s.cruise = 0;
     s.fovKick = 0;
     s.shake = 0;
-    s.pullBack = 0;
     s.throttleBoost = 0;
     s.delta.set(0, 0, 0);
   }
@@ -271,9 +269,8 @@ export class HyperspeedDrive {
     s.charge = this.charge;
     s.level = vfx;
     s.cruise = cruise;
-    s.fovKick = -CHARGE_FOV_PULL * chargeOnly + PEAK_FOV_KICK * vfx + INTERPLANETARY_FOV_KICK * cruise;
+    s.fovKick = -CHARGE_FOV_PULL * chargeOnly + PEAK_FOV_KICK * vfx;
     s.shake = CHARGE_SHAKE * chargeOnly * this.charge + CRUISE_SHAKE * vfx + INTERPLANETARY_SHAKE * cruise;
-    s.pullBack = CAMERA_PULLBACK * vfx + INTERPLANETARY_PULLBACK * cruise;
     s.throttleBoost = Math.max(this.charge, vfx);
 
     // 5. Streak tunnel: faint short motes gathering while charging → long bright rush at speed
