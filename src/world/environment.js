@@ -15,6 +15,7 @@ import {
 } from '../textures/proceduralTextures.js';
 import { createCelestialBody, PLANET_LOD, TEXTURE_DETAIL } from './planetBuilder.js';
 import { buildDebrisCatalog } from './debrisCatalog.js';
+import { VolumetricNebula } from './volumetricNebula.js';
 
 /*
  * Real-scale celestial LOD & far-pass tuning (all pixel values are on-screen radius in CSS px).
@@ -680,6 +681,9 @@ export class SpaceEnvironment {
       uHazeColor: { value: new THREE.Color(initialSector.fogColor) }
     };
 
+    // Raymarched cloud bank (only maps with a `volumetricCloud` block); drawn by VolumetricCloudPass
+    this.nebula = renderer ? new VolumetricNebula(renderer, { isMobile }) : null;
+
     this._buildPersistentFields();
     this.applySector(initialSector);
   }
@@ -1202,6 +1206,8 @@ export class SpaceEnvironment {
 
     // Deterministically reseed dynamic asteroid, debris & cloud layouts per map so no two sectors share positions!
     this._layoutDynamicFieldsForSector(sector);
+
+    this.nebula?.setMap(sector);
   }
 
   _layoutDynamicFieldsForSector(sector) {
@@ -1315,6 +1321,7 @@ export class SpaceEnvironment {
     for (const grp of this.asteroidGroups) for (const a of grp.items) a.pos.add(shift);
     for (const grp of this.debrisGroups) for (const d of grp.items) d.pos.add(shift);
     for (const c of this.cloudSprites) c.sprite.position.add(shift);
+    this.nebula?.rebase(shift);
     const arr = this.dustGeo.attributes.position.array;
     for (let i = 0; i < arr.length; i += 3) {
       arr[i] += shift.x;

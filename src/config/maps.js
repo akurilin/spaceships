@@ -595,5 +595,110 @@ export const MAPS = [
     bloomStrength: 0.42,
     bloomThreshold: 1.12,
     gradeTint: [0.96, 1.04, 0.99]
+  },
+  {
+    id: 'ember-veil',
+    name: 'Ember Veil',
+    subtitle: 'Sunset Cumulus Nebula',
+    tag: 'NEBULA',
+    description:
+      'Hang before a towering wall of raymarched nebula cloud lit gold and magenta by a low rose star, then dive straight into it.',
+    accent: '#ff6fa8',
+    spawn: {
+      position: [0, 2, 24],
+      yaw: 0,
+      pitch: 0,
+      roll: 0
+    },
+    fogColor: 0x1a0a2a,
+    fogDensity: 0.00018,
+    // Back-lit sunset cumulus: a big amber star sits BEHIND the cloud bank, so the sky around it
+    // glows orange-gold and light pokes through thin edges & gaps, while the faces toward the
+    // player are lit lavender by the violet sky with indigo crevices between the lobes
+    sky: {
+      deepColor: '#140a28',
+      midColor: '#3c1650',
+      nebulaWarm: '#ff6a3a',
+      nebulaHot: '#ffc878',
+      nebulaAccent: '#7a2a8a',
+      nebulaIntensity: 1.0,
+      sunDir: [0.3, 0.32, -0.9],
+      sunColor: '#fff0d0',
+      sunHalo: '#ff7a2a',
+      sunAngularRadius: 0.018,
+      sunHaloScale: 1.0,
+      sunGlowPower: 3.2,
+      sunStarburst: 0.0,
+      eclipsed: false,
+      sunDistanceAu: 0.7
+    },
+    lights: {
+      sunColor: 0xffa868,
+      sunIntensity: 4.4,
+      hemiSky: 0xa088e0,
+      hemiGround: 0x3a2060,
+      hemiIntensity: 0.55,
+      rimColor: 0xff7a3a,
+      rimIntensity: 0.5
+    },
+    // Wrap-around sprite haze stays faint so it doesn't fight the real volume
+    clouds: {
+      colors: ['#c2357f', '#7a2a9a', '#ff8a5a', '#3a1d6e', '#ffb07a'],
+      opacity: 0.08,
+      density: 0.35
+    },
+    // Raymarched sunset cumulus cloud bank (additional cloud techniques live in Dev > Volumetric Clouds)
+    volumetricClouds: [
+      {
+        technique: 'cumulus',
+        seed: 7,
+        shipTint: '#a088e0',
+        // Centre of the bank; its front billows sit ~600 u (6 km) ahead of spawn
+        center: [0, 1000, -2800],
+        // Half-extents of the bounding box: ~100 km wide, ~60 km tall, ~52 km deep
+        halfSize: [5000, 3000, 2600],
+        // Sunlight through the cloud: mid (went deep) → lit → rim (thin edges). Sky light on the
+        // lobes: ambient (open tops) → shadow (crevices & buried regions)
+        palette: {
+          shadow: '#3a2c7a',
+          mid: '#e0482a',
+          lit: '#ff8a3a',
+          rim: '#ffe2a0'
+        },
+        ambient: '#b8a0f0',
+        sunStrength: 4.0,
+        ambientStrength: 1.8,
+        // Extinction per world unit inside the densest cloud: high, so surfaces read crisp
+        extinction: 0.06
+      }
+    ],
+    celestials: [],
+    layout: {
+      fieldSeed: 505,
+      gates: [],
+      derelicts: [],
+      heroDebris: [],
+      heroAsteroids: [],
+      // A sparse rock sprinkle for motion parallax on the approach; no wreckage
+      asteroidDensity: 0.08,
+      asteroidScaleMult: 0.6,
+      debrisDensity: 0.0,
+      debrisScaleMult: 1.0,
+      spawnClearRadius: 90
+    },
+    megaAccent: 0xff7a45,
+    megaHullColor: 0x4a3a5c,
+    asteroidColor: 0x5a4660,
+    dustColor: 0xffc2d8,
+    bloomStrength: 0.45,
+    bloomThreshold: 1.1,
+    gradeTint: [1.03, 0.97, 1.02],
+    // The shared gothic grade drains colour & pushes shadows blue; keep the sunset saturated
+    grade: {
+      saturation: 1.0,
+      gamma: 1.06,
+      shadowTone: [0.96, 0.84, 1.06],
+      highlightTone: [1.05, 0.98, 0.9]
+    }
   }
 ];

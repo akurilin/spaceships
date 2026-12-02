@@ -22,6 +22,9 @@ export class GhostCameraController {
     this.camera = camera;
     this.canvas = canvas;
     this.moveSpeed = moveSpeed;
+    this.minSpeed = 6;
+    this.maxSpeed = 150;
+    this.floorMinY = FLOOR_MIN_Y;
     this.sensitivity = sensitivity;
     this.invertY = invertY;
     this.onSpeedChange = onSpeedChange;
@@ -73,8 +76,15 @@ export class GhostCameraController {
     }
   }
 
+  setBounds({ floorMinY = FLOOR_MIN_Y, minSpeed = 6, maxSpeed = 150 } = {}) {
+    this.floorMinY = floorMinY;
+    this.minSpeed = minSpeed;
+    this.maxSpeed = maxSpeed;
+    this.moveSpeed = THREE.MathUtils.clamp(this.moveSpeed, this.minSpeed, this.maxSpeed);
+  }
+
   setMoveSpeed(speed) {
-    this.moveSpeed = THREE.MathUtils.clamp(speed, 6, 150);
+    this.moveSpeed = THREE.MathUtils.clamp(speed, this.minSpeed, this.maxSpeed);
     this.onSpeedChange?.(this.moveSpeed);
   }
 
@@ -92,7 +102,7 @@ export class GhostCameraController {
     this._dollyRemaining = 0;
     this.velocity.set(0, 0, 0);
     this.position.copy(position);
-    this.position.y = Math.max(FLOOR_MIN_Y, this.position.y);
+    this.position.y = Math.max(this.floorMinY, this.position.y);
 
     this._lookDir.subVectors(lookAt, this.position).normalize();
     this.yaw = Math.atan2(-this._lookDir.x, -this._lookDir.z);
@@ -103,7 +113,7 @@ export class GhostCameraController {
   /** Fast silky glide to a target inspection pose (cancelled immediately by user input). */
   flyTo(position, lookAt, duration = 0.34) {
     const targetPos = position.clone();
-    targetPos.y = Math.max(FLOOR_MIN_Y, targetPos.y);
+    targetPos.y = Math.max(this.floorMinY, targetPos.y);
 
     this._lookDir.subVectors(lookAt, targetPos).normalize();
     const targetYaw = Math.atan2(-this._lookDir.x, -this._lookDir.z);
@@ -293,8 +303,10 @@ export class GhostCameraController {
         // Scroll up (deltaY < 0) glides closer along look direction; scroll down pulls further away
         const sprint = e.shiftKey ? 2.2 : 1.0;
         const precision = e.altKey ? 0.3 : 1.0;
-        const step = -THREE.MathUtils.clamp(e.deltaY * 0.025, -3.2, 3.2) * sprint * precision;
-        this._dollyRemaining = THREE.MathUtils.clamp(this._dollyRemaining + step, -28, 28);
+        const speedScale = Math.max(1.0, this.moveSpeed / 36.0);
+        const step = -THREE.MathUtils.clamp(e.deltaY * 0.025, -3.2, 3.2) * sprint * precision * speedScale;
+        const maxDolly = 28 * speedScale;
+        this._dollyRemaining = THREE.MathUtils.clamp(this._dollyRemaining + step, -maxDolly, maxDolly);
       },
       { passive: false }
     );
@@ -320,7 +332,7 @@ export class GhostCameraController {
 
     this.position.addScaledVector(this._right, dx * scale);
     this.position.addScaledVector(this._up, -dy * scale);
-    this.position.y = Math.max(FLOOR_MIN_Y, this.position.y);
+    this.position.y = Math.max(this.floorMinY, this.position.y);
     this.velocity.set(0, 0, 0);
     this._dollyRemaining = 0;
   }
@@ -378,7 +390,7 @@ export class GhostCameraController {
       } else {
         this._dollyRemaining = 0;
       }
-      this.position.y = Math.max(FLOOR_MIN_Y, this.position.y);
+      this.position.y = Math.max(this.floorMinY, this.position.y);
     }
 
     this._applyToCamera(baseFov);

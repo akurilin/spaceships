@@ -14,6 +14,7 @@ import {
   resolveDevView
 } from './config/settings.js';
 import { createNebulaSkybox } from './world/skybox.js';
+import { VolumetricCloudPass, FilteredRenderPass } from './world/volumetricNebula.js';
 import { SpaceEnvironment } from './world/environment.js';
 import { ShipShowcaseEnvironment } from './world/shipShowcase.js';
 import {
@@ -22,6 +23,11 @@ import {
   PlanetsShowcaseEnvironment,
   AsteroidsShowcaseEnvironment
 } from './world/devShowcases.js';
+import {
+  NebulaeShowcaseEnvironment,
+  NEBULA_SUNSET_SECTOR,
+  NEBULA_DEEP_SPACE_SECTOR
+} from './world/nebulaShowcase.js';
 import { DynamicLightingRig } from './world/dynamicLighting.js';
 import { SHIP_ROSTER, buildSpaceship } from './ships/shipBuilder.js';
 import { EngineRibbonTrail, enginePlumeLevel } from './ships/exhaustEffects.js';
@@ -57,6 +63,9 @@ const GRADE_CONTRAST_GAMMA = 1.18; // >1 sinks the shadows and mids
 const GRADE_VIGNETTE = 1.05; // strength of the corner falloff
 const GRADE_VIGNETTE_FLOOR = 0.22; // darkest the corners can get (multiplier)
 const GRADE_GRAIN = 0.035;
+// Split-tone targets: shadows lean cold iron-blue, highlights lean old bone/parchment
+const GRADE_SHADOW_TONE = [0.78, 0.86, 1.0];
+const GRADE_HIGHLIGHT_TONE = [1.04, 0.99, 0.9];
 
 const GothicGradeShader = {
   uniforms: {
@@ -68,9 +77,8 @@ const GothicGradeShader = {
     uVignette: { value: GRADE_VIGNETTE },
     uVignetteFloor: { value: GRADE_VIGNETTE_FLOOR },
     uGrain: { value: GRADE_GRAIN },
-    // Split-tone targets: shadows lean cold iron-blue, highlights lean old bone/parchment
-    uShadowTone: { value: new THREE.Vector3(0.78, 0.86, 1.0) },
-    uHighlightTone: { value: new THREE.Vector3(1.04, 0.99, 0.9) }
+    uShadowTone: { value: new THREE.Vector3(...GRADE_SHADOW_TONE) },
+    uHighlightTone: { value: new THREE.Vector3(...GRADE_HIGHLIGHT_TONE) }
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -174,13 +182,37 @@ const FIELD_FADE_END_SPEED = 8000;
 // Extra hyperspeed drone level added at full interplanetary cruise (level is 0..1 otherwise)
 const INTERPLANETARY_DRONE_BOOST = 0.45;
 
-// Post-processing pipeline (Far pass → Near pass → Bloom + Painterly Grade)
+// Post-processing pipeline (Far pass → Near pass → [Volumetric cloud → Near transparents] →
+// Bloom + Painterly Grade). The bracketed passes only run on maps with a volumetric cloud bank.
 const composer = new EffectComposer(renderer);
+// The cloud pass reads the near scene's depth, so both ping-pong targets carry a depth texture
+for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+  rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
+}
 composer.addPass(new RenderPass(farScene, farCamera));
-const nearRenderPass = new RenderPass(scene, camera);
+const nearRenderPass = new FilteredRenderPass(scene, camera);
 nearRenderPass.clear = false;
 nearRenderPass.clearDepth = true;
 composer.addPass(nearRenderPass);
+
+function getActiveNebula() {
+  if (appMode === 'flight' && environment?.root.visible) return environment.nebula ?? null;
+  if (appMode === 'shipview' && activeDevView === 'nebulae' && nebulaeShowcase.root.visible) {
+    return nebulaeShowcase.nebula ?? null;
+  }
+  return null;
+}
+
+const cloudPass = new VolumetricCloudPass(getActiveNebula, camera, { isMobile });
+cloudPass.enabled = false;
+composer.addPass(cloudPass);
+// Plumes, trails, shield & dust write no depth, so they're drawn after the cloud (see volumetricNebula.js)
+const nearTransparentPass = new FilteredRenderPass(scene, camera);
+nearTransparentPass.clear = false;
+nearTransparentPass.clearDepth = false;
+nearTransparentPass.filter = 'transparent';
+nearTransparentPass.enabled = false;
+composer.addPass(nearTransparentPass);
 
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
@@ -205,6 +237,11 @@ function renderFrame() {
   }
   if (environment) environment.syncFarCamera(farCamera, window.innerHeight);
   farCamera.updateMatrixWorld();
+  // Split the near scene around the cloud only when there's an active volumetric cloud bank
+  const cloudOn = cloudPass.isActive();
+  nearRenderPass.filter = cloudOn ? 'opaque' : null;
+  cloudPass.enabled = cloudOn;
+  nearTransparentPass.enabled = cloudOn;
   composer.render();
 }
 
@@ -243,18 +280,21 @@ const planetsShowcase = new PlanetsShowcaseEnvironment(scene, renderer, isMobile
   bakeShaders: settings.bakeShaders
 });
 const asteroidsShowcase = new AsteroidsShowcaseEnvironment(scene, renderer, isMobile);
+const nebulaeShowcase = new NebulaeShowcaseEnvironment(scene, renderer, isMobile);
 
 const devShowcases = {
   ships: shipShowcase,
   objects: objectsShowcase,
   planets: planetsShowcase,
-  asteroids: asteroidsShowcase
+  asteroids: asteroidsShowcase,
+  nebulae: nebulaeShowcase
 };
 const devShadersCompiled = {
   ships: false,
   objects: false,
   planets: false,
-  asteroids: false
+  asteroids: false,
+  nebulae: false
 };
 let activeDevView = resolveDevView(settings.view);
 let activeDevStepIndex = 0;
@@ -622,6 +662,13 @@ function syncSectorAtmosphere(sector) {
   bloomPass.strength = sector.bloomStrength;
   bloomPass.threshold = sector.bloomThreshold;
   gradePass.uniforms.uTint.value.set(...sector.gradeTint);
+  // Optional per-map grade overrides (e.g. Ember Veil keeps its saturated pinks & golds)
+  const grade = sector.grade || {};
+  const gu = gradePass.uniforms;
+  gu.uSaturation.value = grade.saturation ?? GRADE_SATURATION;
+  gu.uGamma.value = grade.gamma ?? GRADE_CONTRAST_GAMMA;
+  gu.uShadowTone.value.set(...(grade.shadowTone ?? GRADE_SHADOW_TONE));
+  gu.uHighlightTone.value.set(...(grade.highlightTone ?? GRADE_HIGHLIGHT_TONE));
 }
 
 function syncVisualPipeline() {
@@ -636,36 +683,49 @@ function syncVisualPipeline() {
     const activeSc = getActiveShowcase();
     const isStudio = settings.lighting === 'studio';
     activeSc.setStudioLightingActive(isStudio);
-    lightingRig.setActive(!isStudio);
-    if (!isStudio) {
-      const sb = ensureSkybox();
-      sb.applySector(currentSector);
-      sb.mesh.visible = true;
-    } else if (skybox) {
-      skybox.mesh.visible = false;
-    }
 
-    if (isStudio) {
-      if (activeSc.studioEnvRT) {
-        scene.environment = activeSc.studioEnvRT.texture;
-        scene.environmentIntensity = 0.85;
-      }
-      scene.fog.color.copy(activeSc.fogColor);
-      scene.fog.density = activeSc.fogDensity;
-      if (activeDevView === 'planets') {
-        renderer.toneMappingExposure = 0.98;
-        bloomPass.strength = 0.36;
-        bloomPass.threshold = 1.08;
-      } else {
-        renderer.toneMappingExposure = 1.06;
-        bloomPass.strength = 0.16;
-        bloomPass.threshold = 1.25;
-      }
-      gradePass.enabled = false;
-    } else {
-      syncSectorAtmosphere(currentSector);
+    if (activeDevView === 'nebulae') {
+      const nebulaSector = isStudio ? NEBULA_SUNSET_SECTOR : NEBULA_DEEP_SPACE_SECTOR;
+      const sb = ensureSkybox();
+      sb.applySector(nebulaSector);
+      sb.mesh.visible = true;
+      lightingRig.setActive(false);
+      syncSectorAtmosphere(nebulaSector);
+      scene.fog.density = 0;
       renderer.toneMappingExposure = 0.9;
-      gradePass.enabled = settings.grade;
+      gradePass.enabled = isStudio && settings.grade;
+    } else {
+      lightingRig.setActive(!isStudio);
+      if (!isStudio) {
+        const sb = ensureSkybox();
+        sb.applySector(currentSector);
+        sb.mesh.visible = true;
+      } else if (skybox) {
+        skybox.mesh.visible = false;
+      }
+
+      if (isStudio) {
+        if (activeSc.studioEnvRT) {
+          scene.environment = activeSc.studioEnvRT.texture;
+          scene.environmentIntensity = 0.85;
+        }
+        scene.fog.color.copy(activeSc.fogColor);
+        scene.fog.density = activeSc.fogDensity;
+        if (activeDevView === 'planets') {
+          renderer.toneMappingExposure = 0.98;
+          bloomPass.strength = 0.36;
+          bloomPass.threshold = 1.08;
+        } else {
+          renderer.toneMappingExposure = 1.06;
+          bloomPass.strength = 0.16;
+          bloomPass.threshold = 1.25;
+        }
+        gradePass.enabled = false;
+      } else {
+        syncSectorAtmosphere(currentSector);
+        renderer.toneMappingExposure = 0.9;
+        gradePass.enabled = settings.grade;
+      }
     }
   } else if (appMode === 'flight') {
     lightingRig.setActive(true);
@@ -1017,7 +1077,12 @@ const ghostCamera = new GhostCameraController(camera, canvas, {
   sensitivity: settings.sensitivity,
   invertY: settings.invertY,
   onSpeedChange: (spd) => {
-    settings.ghostSpeed = Math.round(spd);
+    const rounded = Math.round(spd);
+    if (activeDevView === 'nebulae') {
+      svSpeedReadoutEl.textContent = `${rounded} u/s`;
+      return;
+    }
+    settings.ghostSpeed = rounded;
     svSpeedReadoutEl.textContent = `${settings.ghostSpeed} m/s`;
     if (setGhostSpeed) {
       setGhostSpeed.value = String(THREE.MathUtils.clamp(settings.ghostSpeed, 10, 120));
@@ -1052,11 +1117,17 @@ function syncShipViewHudControls() {
   const vizMeta = DEV_VISUALIZERS.find((v) => v.id === activeDevView) || DEV_VISUALIZERS[0];
   if (svBadgeEl) svBadgeEl.textContent = vizMeta.badge;
 
+  const isNebulae = activeDevView === 'nebulae';
+  svBtnRotate.classList.toggle('hidden', isNebulae);
   svRotateLabel.textContent = settings.rotate ? 'Spin: On' : 'Spin: Off';
   svBtnRotate.classList.toggle('active', settings.rotate);
 
-  const lightOnLabel = activeDevView === 'planets' ? 'Light: Space' : 'Light: Studio';
-  svLightingLabel.textContent = settings.lighting === 'studio' ? lightOnLabel : 'Light: Gothic';
+  if (isNebulae) {
+    svLightingLabel.textContent = settings.lighting === 'studio' ? 'Sky: Sunset' : 'Sky: Space';
+  } else {
+    const lightOnLabel = activeDevView === 'planets' ? 'Light: Space' : 'Light: Studio';
+    svLightingLabel.textContent = settings.lighting === 'studio' ? lightOnLabel : 'Light: Gothic';
+  }
   svBtnLighting.classList.toggle('active', settings.lighting === 'gothic');
 
   const showEngines = activeDevView === 'ships';
@@ -1069,10 +1140,13 @@ function syncShipViewHudControls() {
   const showWire = Boolean(activeSc.supportsWireframe);
   svBtnWireframe.classList.toggle('hidden', !showWire);
   const wireOn = Boolean(activeSc.wireframe);
-  svWireframeLabel.textContent = wireOn ? 'Wire: On' : 'Wire: Off';
+  const wirePrefix = isNebulae ? 'Bounds' : 'Wire';
+  svWireframeLabel.textContent = `${wirePrefix}: ${wireOn ? 'On' : 'Off'}`;
   svBtnWireframe.classList.toggle('active', wireOn);
 
-  svSpeedReadoutEl.textContent = `${Math.round(settings.ghostSpeed)} m/s`;
+  svSpeedReadoutEl.textContent = isNebulae
+    ? `${Math.round(ghostCamera.moveSpeed)} u/s`
+    : `${Math.round(settings.ghostSpeed)} m/s`;
   if (devPerfToggle) {
     devPerfToggle.textContent = settings.perf ? 'Perf Overlay: On' : 'Perf Overlay: Off';
     devPerfToggle.classList.toggle('active', settings.perf);
@@ -1084,7 +1158,9 @@ function applyAllSettings({ syncUrl = false } = {}) {
   inputManager.invertY = settings.invertY;
   inputManager.sensitivity = settings.sensitivity;
 
-  ghostCamera.setMoveSpeed(settings.ghostSpeed);
+  if (activeDevView !== 'nebulae') {
+    ghostCamera.setMoveSpeed(settings.ghostSpeed);
+  }
   ghostCamera.setSensitivity(settings.sensitivity);
   ghostCamera.setInvertY(settings.invertY);
 
@@ -1347,7 +1423,21 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
   activeShip.group.visible = true;
   setTrailsVisible(true);
 
-  flight.resetPosition(currentSector.spawn);
+  let flightSpawn = currentSector.spawn;
+  if (fromBoot && settings.cam) {
+    let yaw = currentSector.spawn?.yaw || 0;
+    let pitch = currentSector.spawn?.pitch || 0;
+    if (settings.look) {
+      const dx = settings.look[0] - settings.cam[0];
+      const dy = settings.look[1] - settings.cam[1];
+      const dz = settings.look[2] - settings.cam[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      pitch = Math.asin(THREE.MathUtils.clamp(dy / len, -1, 1));
+      yaw = Math.atan2(-dx / len, -dz / len);
+    }
+    flightSpawn = { position: settings.cam, yaw, pitch, roll: 0 };
+  }
+  flight.resetPosition(flightSpawn);
   activeShip.shield?.reset();
   setCameraNearClip(0.25);
   ghostCamera.setActive(false);
@@ -1450,7 +1540,14 @@ async function enterDevView(
     showcase.setRotationAngle(settings.rotY);
   }
 
-  setCameraNearClip(resolvedView === 'planets' ? 0.25 : 0.1);
+  setCameraNearClip(resolvedView === 'planets' || resolvedView === 'nebulae' ? 0.25 : 0.1);
+  if (resolvedView === 'nebulae') {
+    ghostCamera.setBounds({ floorMinY: -Infinity, minSpeed: 60, maxSpeed: 4000 });
+    ghostCamera.setMoveSpeed(700);
+  } else {
+    ghostCamera.setBounds({ floorMinY: 0.45, minSpeed: 6, maxSpeed: 150 });
+    ghostCamera.setMoveSpeed(settings.ghostSpeed);
+  }
   inputManager.setMode('shipview');
   ghostCamera.setActive(true);
   buildShipViewFocusBar(resolvedView);
@@ -1491,6 +1588,7 @@ async function enterDevView(
       engines: settings.engines,
       cameraPos: camera.position
     });
+    if (skybox && skybox.mesh.visible) skybox.update(0.016, camera.position);
     renderFrame();
     await loadingScreen.hide(110);
     if (token !== transitionId) return;
@@ -1939,10 +2037,10 @@ function animate() {
       }
     }
 
-    if (settings.lighting === 'gothic') {
+    if (settings.lighting === 'gothic' && activeDevView !== 'nebulae') {
       lightingRig.update(dt, nearest ? nearest.position : camera.position, null);
-      if (skybox) skybox.update(dt, camera.position);
     }
+    if (skybox && skybox.mesh.visible) skybox.update(dt, camera.position);
     sound.update(0, false);
   } else {
     const rawInput = inputManager.getState();

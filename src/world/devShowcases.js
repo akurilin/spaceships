@@ -50,6 +50,13 @@ export const DEV_VISUALIZERS = [
     name: 'Asteroids & LODs',
     tag: '13 SAMPLES',
     description: 'All 3 procedural cratered variants across LOD0–LOD2 plus all 4 sector mineral palettes.'
+  },
+  {
+    id: 'nebulae',
+    badge: 'VOLUMETRIC CLOUDS',
+    name: 'Volumetric Clouds',
+    tag: '4 TECHNIQUES',
+    description: 'Ship-free ghost-spectator arena for all 4 raymarched cloud techniques: Cumulus, Cloud Sea, Emissive & Cloudflight.'
   }
 ];
 

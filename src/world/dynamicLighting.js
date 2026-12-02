@@ -4,6 +4,12 @@ import * as THREE from 'three';
 // 6° wide disc → none, 0.6 ≈ planet filling a third of the sky → full
 const PLANETSHINE_FADE_SIN_MIN = 0.05;
 const PLANETSHINE_FADE_SIN_MAX = 0.6;
+// Inside a volumetric cloud bank: the sun dims to this fraction when fully shadowed, and the
+// ambient hemisphere brightens & takes on the cloud's glow by up to this factor when immersed
+const CLOUD_SHADOW_SUN_FLOOR = 0.18;
+const CLOUD_IMMERSION_HEMI_BOOST = 1.6;
+// How fast the ship's lighting follows the cloud (1/s), so crossing an edge isn't a hard pop
+const CLOUD_LIGHT_RESPONSE = 3.0;
 
 /**
  * Generates a physically grounded, dark-space directional PMREM environment map
@@ -140,6 +146,11 @@ export class DynamicLightingRig {
 
     this._tmpPos = new THREE.Vector3();
     this._targetStationIntensity = 0;
+    this._cloudSample = { immersion: 0, sunVisibility: 1, ambientColor: null };
+    this._cloudSun = 1;
+    this._cloudImmersion = 0;
+    this._baseHemiSky = new THREE.Color();
+    this._cloudAmbient = new THREE.Color();
 
     this.applySector(initialSector);
   }
@@ -157,6 +168,10 @@ export class DynamicLightingRig {
     this.hemiLight.color.setHex(sector.lights.hemiSky);
     this.hemiLight.groundColor.setHex(sector.lights.hemiGround);
     this.hemiLight.intensity = sector.lights.hemiIntensity ?? 0.42;
+    this._baseHemiSky.copy(this.hemiLight.color);
+    this._cloudAmbient.copy(this._baseHemiSky);
+    this._cloudSun = 1;
+    this._cloudImmersion = 0;
 
     // Subtle colored opposite-horizon nebula rim bounce for crisp dark-side silhouettes
     this.nebulaBounceLight.position.copy(this.sunDir).multiplyScalar(-180).add(new THREE.Vector3(0, -50, 80));
@@ -231,6 +246,21 @@ export class DynamicLightingRig {
       const sinR = planet.radius / Math.max(dist, planet.radius);
       const fill = THREE.MathUtils.smoothstep(sinR, PLANETSHINE_FADE_SIN_MIN, PLANETSHINE_FADE_SIN_MAX);
       this.planetBounceLight.intensity = this.sector.lights.planetBounceIntensity * fill;
+    }
+
+    // 2b. Volumetric nebulae: shadow the sun behind thick cloud, tint & lift the ambient inside
+    const nebula = environment?.nebula;
+    if (nebula?.active) {
+      const sample = nebula.sampleLighting(shipPos, this._cloudSample);
+      const k = 1 - Math.exp(-CLOUD_LIGHT_RESPONSE * dt);
+      if (sample.ambientColor) this._cloudAmbient.lerp(sample.ambientColor, k);
+      this._cloudSun += (sample.sunVisibility - this._cloudSun) * k;
+      this._cloudImmersion += (sample.immersion - this._cloudImmersion) * k;
+      const baseSun = this.sector.lights.sunIntensity ?? 4.35;
+      this.sunLight.intensity = baseSun * THREE.MathUtils.lerp(CLOUD_SHADOW_SUN_FLOOR, 1, this._cloudSun);
+      const baseHemi = this.sector.lights.hemiIntensity ?? 0.42;
+      this.hemiLight.intensity = baseHemi * (1 + (CLOUD_IMMERSION_HEMI_BOOST - 1) * this._cloudImmersion);
+      this.hemiLight.color.copy(this._baseHemiSky).lerp(this._cloudAmbient, this._cloudImmersion * 0.6);
     }
 
     // 3. Dynamic Derelict Station bay/core fly-by light

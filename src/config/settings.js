@@ -9,7 +9,7 @@ import { DEFAULT_WARP_DURATION, WARP_MAX_DURATION } from '../flight/warpArrival.
  *  - 'shipview' : Developer visualizer arena (ships, objects/debris, planets, or asteroids)
  */
 export const MODES = ['menu', 'flight', 'shipview'];
-export const DEV_VIEWS = ['ships', 'objects', 'planets', 'asteroids'];
+export const DEV_VIEWS = ['ships', 'objects', 'planets', 'asteroids', 'nebulae'];
 
 const MODE_ALIASES = {
   menu: 'menu',
@@ -32,7 +32,12 @@ const MODE_ALIASES = {
   objects: 'shipview',
   debris: 'shipview',
   planets: 'shipview',
-  asteroids: 'shipview'
+  asteroids: 'shipview',
+  nebulae: 'shipview',
+  nebula: 'shipview',
+  clouds: 'shipview',
+  volumetric: 'shipview',
+  volumetrics: 'shipview'
 };
 
 const VIEW_ALIASES = {
@@ -52,7 +57,13 @@ const VIEW_ALIASES = {
   worlds: 'planets',
   asteroids: 'asteroids',
   asteroid: 'asteroids',
-  rocks: 'asteroids'
+  rocks: 'asteroids',
+  nebulae: 'nebulae',
+  nebula: 'nebulae',
+  clouds: 'nebulae',
+  cloud: 'nebulae',
+  volumetric: 'nebulae',
+  volumetrics: 'nebulae'
 };
 
 export function resolveDevView(raw) {
