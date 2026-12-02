@@ -27,7 +27,7 @@ export const SHIP_ROSTER = [
     trailCore: 0xffffff,
     stats: { speed: 84, agility: 86, stability: 90 },
     handling: {
-      cruiseSpeed: 42,
+      cruiseSpeed: 46,
       boostSpeed: 92,
       pitchRate: 1.58,
       yawRate: 1.52,
@@ -45,7 +45,7 @@ export const SHIP_ROSTER = [
     trailCore: 0xeaffff,
     stats: { speed: 96, agility: 92, stability: 78 },
     handling: {
-      cruiseSpeed: 48,
+      cruiseSpeed: 54,
       boostSpeed: 108,
       pitchRate: 1.78,
       yawRate: 1.72,
@@ -63,7 +63,7 @@ export const SHIP_ROSTER = [
     trailCore: 0xffffff,
     stats: { speed: 88, agility: 95, stability: 85 },
     handling: {
-      cruiseSpeed: 45,
+      cruiseSpeed: 49,
       boostSpeed: 98,
       pitchRate: 1.72,
       yawRate: 1.66,

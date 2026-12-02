@@ -1228,19 +1228,20 @@ function createColossalAtmoPlanet(
   group.add(atmoMesh);
 
   // Optional planetary rings if a colossal map ever enables them
+  let ringInfo = null;
+  let ringUniforms = null;
   if (cfg.hasRings) {
-    const ringGeo = new THREE.RingGeometry(
-      radius * (cfg.ringInner || 1.28),
-      radius * (cfg.ringOuter || 2.05),
-      128
-    );
+    const ringInner = radius * (cfg.ringInner || 1.28);
+    const ringOuter = radius * (cfg.ringOuter || 2.05);
+    const ringGeo = new THREE.RingGeometry(ringInner, ringOuter, 128);
+    ringUniforms = {
+      uColor: { value: new THREE.Color(cfg.ringColor || '#d8c298') },
+      uSunDir: { value: sunDirNorm.clone() },
+      uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
+      uPlanetRadius: { value: radius }
+    };
     const ringMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(cfg.ringColor || '#d8c298') },
-        uSunDir: { value: sunDirNorm.clone() },
-        uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
-        uPlanetRadius: { value: radius }
-      },
+      uniforms: ringUniforms,
       vertexShader: /* glsl */ `
         varying vec2 vPos;
         varying vec3 vWorldPos;
@@ -1252,7 +1253,7 @@ function createColossalAtmoPlanet(
         }
       `,
       fragmentShader: /* glsl */ `
-        precision mediump float;
+        precision highp float;
         varying vec2 vPos;
         varying vec3 vWorldPos;
         uniform vec3 uColor;
@@ -1260,6 +1261,19 @@ function createColossalAtmoPlanet(
         uniform vec3 uPlanetCenter;
         uniform float uPlanetRadius;
         void main() {
+          // Analytical planet-sphere occlusion so back-side rings can never z-fight through
+          // the planet even when the ship flies straight through the ring plane (near ≈ 1)
+          vec3 toFrag = vWorldPos - cameraPosition;
+          float tFrag = length(toFrag);
+          vec3 rd = toFrag / max(tFrag, 1e-4);
+          vec3 oc = (cameraPosition - uPlanetCenter) / max(uPlanetRadius, 1.0);
+          float b = dot(oc, rd);
+          float dPerp = length(cross(oc, rd));
+          if (b < 0.0 && dPerp < 0.997) {
+            float tHit = (-b - sqrt(max(0.0, 0.997 * 0.997 - dPerp * dPerp))) * uPlanetRadius;
+            if (tHit < tFrag) discard;
+          }
+
           float r = length(vPos) / max(uPlanetRadius, 1.0);
           float bands = 0.5 + 0.3 * sin(r * 42.0) + 0.2 * cos(r * 115.0);
           float edge = smoothstep(1.28, 1.38, r) * (1.0 - smoothstep(1.92, 2.05, r));
@@ -1280,6 +1294,7 @@ function createColossalAtmoPlanet(
     rings.rotation.x = Math.PI * 0.42;
     rings.rotation.y = 0.22;
     tiltPivot.add(rings);
+    ringInfo = { mesh: rings, innerRadius: ringInner, outerRadius: ringOuter };
   }
 
   const lod = makeLodSwitcher(group);
@@ -1292,6 +1307,7 @@ function createColossalAtmoPlanet(
     planet,
     cloudMesh,
     atmoMesh,
+    ringInfo,
     isBaked: useBaked,
     rebake: bakePlanetCubemaps,
     setLod: (tier) => lod.set(tier),
@@ -1322,6 +1338,7 @@ function createColossalAtmoPlanet(
       atmoUniforms.uTime.value += dt;
       if (worldPos) {
         atmoUniforms.uPlanetCenter.value.copy(worldPos);
+        if (ringUniforms) ringUniforms.uPlanetCenter.value.copy(worldPos);
       }
       planet.rotation.y += dt * (cfg.rotationSpeed ?? 0.0022);
       cloudMesh.rotation.y += dt * (cfg.cloudRotationSpeed ?? 0.0036);
@@ -1687,7 +1704,6 @@ function createClassicPlanet(
     fragmentShader: useBaked ? CLASSIC_BAKED_RUNTIME_FRAG : CLASSIC_LIVE_RUNTIME_FRAG,
     fog: false
   });
-  applySurfacePolygonOffset(mat);
 
   const planet = new THREE.Mesh(geo, mat);
   group.add(planet);
@@ -1701,11 +1717,14 @@ function createClassicPlanet(
   syncRotationUniform();
 
   const haloGeo = new THREE.SphereGeometry(cfg.radius * 1.09, 48, 36);
+  const haloUniforms = {
+    uColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') },
+    uSunDir: { value: sunDirVec.clone().normalize() },
+    uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
+    uPlanetRadius: { value: cfg.radius }
+  };
   const haloMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(cfg.atmoColor || '#ffdd88') },
-      uSunDir: { value: sunDirVec.clone().normalize() }
-    },
+    uniforms: haloUniforms,
     vertexShader: /* glsl */ `
       varying vec3 vNormal;
       varying vec3 vWorldPos;
@@ -1717,18 +1736,27 @@ function createClassicPlanet(
       }
     `,
     fragmentShader: /* glsl */ `
-      precision mediump float;
+      precision highp float;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
       uniform vec3 uColor;
       uniform vec3 uSunDir;
+      uniform vec3 uPlanetCenter;
+      uniform float uPlanetRadius;
       void main() {
+        // Analytically discard rays that hit the opaque planet disc (or point away from it
+        // when the camera is inside the 1.09R halo shell) so the BackSide additive glow can
+        // never z-fight or bleed through the planet surface at extreme near/far ratios.
+        vec3 rd = normalize(vWorldPos - cameraPosition);
+        vec3 oc = (cameraPosition - uPlanetCenter) / max(uPlanetRadius, 1.0);
+        float b = dot(oc, rd);
+        if (b >= 0.0 || length(cross(oc, rd)) < 0.997) discard;
+
         vec3 n = normalize(vNormal);
-        vec3 v = normalize(cameraPosition - vWorldPos);
+        vec3 v = -rd;
         // Smooth radial limb glow that peaks near planet edge and fades to zero at outer sphere boundary
         float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
-        // BackSide halo is depth-occluded behind the planet (ndv > ~0.40), so visible rim spans 0..0.40:
-        // peaks softly at the planet limb and falls smoothly to zero at the outer sphere edge.
+        // Visible rim spans 0..0.40: peaks softly at the planet limb and falls smoothly to zero at the outer sphere edge.
         float rim = smoothstep(0.0, 0.40, ndv);
         float glow = rim * rim;
         float sunSide = smoothstep(-0.35, 0.65, dot(n, normalize(uSunDir)));
@@ -1745,26 +1773,50 @@ function createClassicPlanet(
   const haloMesh = new THREE.Mesh(haloGeo, haloMat);
   group.add(haloMesh);
 
+  let ringInfo = null;
+  let ringUniforms = null;
   if (cfg.hasRings) {
-    const ringGeo = new THREE.RingGeometry(cfg.radius * 1.32, cfg.radius * 2.08, 96);
+    const ringInner = cfg.radius * 1.32;
+    const ringOuter = cfg.radius * 2.08;
+    const ringGeo = new THREE.RingGeometry(ringInner, ringOuter, 96);
+    ringUniforms = {
+      uColor: { value: new THREE.Color(cfg.ringColor || '#f2c16b') },
+      uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
+      uPlanetRadius: { value: cfg.radius }
+    };
     const ringMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(cfg.ringColor || '#f2c16b') },
-        uPlanetRadius: { value: cfg.radius }
-      },
+      uniforms: ringUniforms,
       vertexShader: /* glsl */ `
         varying vec2 vPos;
+        varying vec3 vWorldPos;
         void main() {
           vPos = position.xy;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: /* glsl */ `
-        precision mediump float;
+        precision highp float;
         varying vec2 vPos;
+        varying vec3 vWorldPos;
         uniform vec3 uColor;
+        uniform vec3 uPlanetCenter;
         uniform float uPlanetRadius;
         void main() {
+          // Analytically occlude ring fragments behind the planet so back-side rings never
+          // z-fight through the planet when flying through the ring plane (near ≈ 1).
+          vec3 toFrag = vWorldPos - cameraPosition;
+          float tFrag = length(toFrag);
+          vec3 rd = toFrag / max(tFrag, 1e-4);
+          vec3 oc = (cameraPosition - uPlanetCenter) / max(uPlanetRadius, 1.0);
+          float b = dot(oc, rd);
+          float dPerp = length(cross(oc, rd));
+          if (b < 0.0 && dPerp < 0.997) {
+            float tHit = (-b - sqrt(max(0.0, 0.997 * 0.997 - dPerp * dPerp))) * uPlanetRadius;
+            if (tHit < tFrag) discard;
+          }
+
           float r = length(vPos) / max(uPlanetRadius, 1.0);
           float bands = 0.5 + 0.32 * sin(r * 46.0) + 0.18 * cos(r * 112.0);
           float edge = smoothstep(1.32, 1.40, r) * (1.0 - smoothstep(1.96, 2.08, r));
@@ -1780,6 +1832,7 @@ function createClassicPlanet(
     rings.rotation.x = Math.PI * 0.41;
     rings.rotation.y = 0.24;
     group.add(rings);
+    ringInfo = { mesh: rings, innerRadius: ringInner, outerRadius: ringOuter };
   }
 
   const lod = makeLodSwitcher(group);
@@ -1789,6 +1842,7 @@ function createClassicPlanet(
   return {
     group,
     planet,
+    ringInfo,
     isBaked: useBaked,
     rebake: bakeClassicCubemaps,
     setLod: (tier) => lod.set(tier),
@@ -1816,7 +1870,11 @@ function createClassicPlanet(
       albedoCubeRT = null;
       normalCubeRT = null;
     },
-    update(dt) {
+    update(dt, worldPos) {
+      if (worldPos) {
+        haloUniforms.uPlanetCenter.value.copy(worldPos);
+        if (ringUniforms) ringUniforms.uPlanetCenter.value.copy(worldPos);
+      }
       planet.rotation.y += dt * (cfg.rotationSpeed ?? 0.008);
       syncRotationUniform();
     }

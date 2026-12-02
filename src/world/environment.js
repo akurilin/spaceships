@@ -42,10 +42,19 @@ const FAR_NEAR_FRACTION = 0.7;
 const FAR_NEAR_MIN = 1;
 const FAR_BODY_EXTENT = 2.2;
 const CLOUD_ENVELOPE = 1.01; // Outermost layer that faces the camera (surface + cloud deck)
-const RING_ENVELOPE = 2.1;
 const DEFAULT_FAR_NEAR = 1;
 const DEFAULT_FAR_FAR = 1e6;
 const DUST_OPACITY = 0.72;
+const _tmpRingQuat = new THREE.Quaternion();
+
+/** Exact 3D Euclidean distance from `point` to a flat ring annulus centred at `center`. */
+function distanceToRingAnnulus(point, center, ringNormal, innerRadius, outerRadius, tmp) {
+  tmp.subVectors(point, center);
+  const h = tmp.dot(ringNormal);
+  const rho = Math.sqrt(Math.max(0, tmp.lengthSq() - h * h));
+  const dr = rho < innerRadius ? innerRadius - rho : rho > outerRadius ? rho - outerRadius : 0;
+  return Math.hypot(h, dr);
+}
 
 /** On-screen radius in pixels of a sphere of `radius` at `dist` (centre distance). */
 function projectedRadiusPx(radius, dist, fovDeg, viewHeightPx) {
@@ -984,6 +993,12 @@ export class SpaceEnvironment {
       this.celestialGroup.add(impostor);
 
       const floorScale = spec.atmosphereFloorScale ?? 1.028;
+      let ringNormal = null;
+      if (built.ringInfo) {
+        built.group.updateMatrixWorld(true);
+        built.ringInfo.mesh.getWorldQuaternion(_tmpRingQuat);
+        ringNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(_tmpRingQuat).normalize();
+      }
       const entry = {
         spec,
         anchor,
@@ -993,6 +1008,8 @@ export class SpaceEnvironment {
         exclusionRadius: spec.radius * (floorScale + 0.045),
         group: built.group,
         obj: built,
+        ringInfo: built.ringInfo || null,
+        ringNormal,
         impostor,
         impostorColor: impostor.material.color.clone(),
         lodTier: PLANET_LOD.FULL,
@@ -1365,8 +1382,21 @@ export class SpaceEnvironment {
         c.impostor.material.color.copy(c.impostorColor).multiplyScalar(0.25 + 0.75 * phase);
         c.impostor.position.copy(c.group.position);
       } else {
-        const envelope = c.spec.hasRings && dist < c.radius * RING_ENVELOPE ? RING_ENVELOPE : CLOUD_ENVELOPE;
-        nearest = Math.min(nearest, dist - c.radius * envelope);
+        let bodyNearest = dist - c.radius * CLOUD_ENVELOPE;
+        if (c.ringInfo) {
+          bodyNearest = Math.min(
+            bodyNearest,
+            distanceToRingAnnulus(
+              camPos,
+              c.group.position,
+              c.ringNormal,
+              c.ringInfo.innerRadius,
+              c.ringInfo.outerRadius,
+              this._camDir
+            )
+          );
+        }
+        nearest = Math.min(nearest, bodyNearest);
       }
       farthest = Math.max(farthest, dist + c.radius * FAR_BODY_EXTENT);
     }

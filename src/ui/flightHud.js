@@ -91,7 +91,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
         <div class="fhud-ladder-needle"></div>
       </div>
       <div class="fhud-speed-text">
-        <span class="fhud-speed-num">420</span>
+        <span class="fhud-speed-num">460</span>
         <span class="fhud-speed-unit">m/s</span>
       </div>
     </div>
@@ -99,7 +99,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
     <!-- Right: Slanted segmented meter (speed % of ship max / mini-warp charge & spool) -->
     <div class="fhud-power-cluster">
       <div class="fhud-power-row">
-        <span class="fhud-power-pct">46%</span>
+        <span class="fhud-power-pct">50%</span>
         <div class="fhud-segments" aria-hidden="true">${segMarkup}</div>
       </div>
       <div class="fhud-status-line"></div>
@@ -139,7 +139,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
   const _localVec = new THREE.Vector3();
   const _sunDir = new THREE.Vector3();
 
-  let cruiseSpeed = 42;
+  let cruiseSpeed = 46;
   let boostSpeed = 92;
 
   let lastStateKey = '';
@@ -151,7 +151,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
   function setShip(shipConfig) {
     if (!shipConfig) return;
     if (crestCallsignEl) crestCallsignEl.textContent = shipConfig.callsign;
-    cruiseSpeed = shipConfig.handling?.cruiseSpeed || 42;
+    cruiseSpeed = shipConfig.handling?.cruiseSpeed || 46;
     boostSpeed = shipConfig.handling?.boostSpeed || 92;
 
     const cruisePct = clamp01(cruiseSpeed / boostSpeed) * 100;

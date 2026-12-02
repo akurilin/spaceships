@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // Throttle lever position (0..1) that corresponds to cruise speed.
 // 0 → full stop, THROTTLE_CRUISE → cruiseSpeed, 1 → boostSpeed (piecewise linear).
-export const THROTTLE_CRUISE = 0.45;
+export const THROTTLE_CRUISE = 0.5;
 // Lever travel per second while W/S is held (full sweep 0→1 in ~1.4s)
 const THROTTLE_LEVER_RATE = 0.7;
 // Exponential return rate (1/s) for throttleSetting easing back to THROTTLE_CRUISE after releasing W

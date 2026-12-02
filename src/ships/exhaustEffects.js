@@ -5,7 +5,7 @@ import { THROTTLE_CRUISE } from '../flight/flightController.js';
  * Plume level from the throttle lever: engines run restrained at cruise and flare toward full
  * throttle / warp, since the camera no longer zooms out to sell speed.
  *
- *   lever   0 ─────── cruise (0.45) ─────────────── 1
+ *   lever   0 ─────── cruise (0.50) ─────────────── 1
  *   plume   0 ─────── 0.28 ───── eases in ─────────── 1   (u^1.6 above cruise)
  */
 const CRUISE_PLUME_LEVEL = 0.28;
