@@ -568,31 +568,79 @@ const GAS_FIELD_GLSL = /* glsl */ `
   uniform vec3 uStormColor;
   uniform vec3 uStormDir;
   uniform vec2 uStormSize; // oval half-extent (east, north) on the unit sphere
+  // 0 = soft classic bands; 1 = Juno-style eddies, filaments & many thin belts (per planet)
+  uniform float uTurbulence;
+  uniform float uCirrusAmount; // scales the white cirrus deck (1 = default)
 
   // Storm oval coordinate: 0 at the eye, 1 at the rim, >1 outside
   float stormRadius(vec3 p) {
     vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), uStormDir));
     vec3 north = cross(uStormDir, east);
     vec3 d = p - uStormDir;
-    return length(vec2(dot(d, east) / uStormSize.x, dot(d, north) / uStormSize.y)) + step(dot(p, uStormDir), 0.0) * 9.0;
+    return length(vec2(dot(d, east) / max(uStormSize.x, 1e-4), dot(d, north) / max(uStormSize.y, 1e-4))) + step(dot(p, uStormDir), 0.0) * 9.0;
   }
 
-  vec3 evalGasAlbedo(vec3 p) {
+  /*
+   * Mid-scale turbulence (baked): latitude-stretched, doubly domain-warped flow. Strongest on
+   * band edges (where real jets shear), it curls the belts into eddies & festoons and is
+   * still smooth at the scale of one 2048² texel.
+   */
+  float gasTurbulenceLat(vec3 p, float lat, float w1, float w2) {
+    if (uTurbulence <= 0.0) return 0.0;
+    vec3 s = vec3(p.x * 9.0, lat * 26.0, p.z * 9.0) + uSeedOffset * 1.3;
+    float t1 = pFbm5(s + vec3(w1 * 3.2, w2 * 1.4, -w2 * 3.0));
+    float t2 = pFbm4(vec3(s.x * 2.4, s.y * 2.0, s.z * 2.4) + vec3(t1 * 3.4, -t1 * 1.2, t1 * 2.8));
+    float shear = 0.45 + 0.55 * abs(cos(lat * 7.0 + 0.6));
+    return ((t1 - 0.5) * 0.030 + (t2 - 0.5) * 0.014) * shear * uTurbulence;
+  }
+
+  /*
+   * Cloud-top texture (baked, turbulent planets only): doubly warped fBm whose octaves run
+   * from ~2,000 km features down to ~2 texels of the 2048² bake, so the spectrum is
+   * continuous into the runtime detail octaves (no gap → no "ripples pasted on paint").
+   * Returns a signed value ≈ ±1.
+   */
+  float gasCloudTexture(vec3 p, float lat) {
+    // Elongated ×3 along the jets so belts still read as belts from afar
+    vec3 s = vec3(p.x * 24.0, lat * 72.0, p.z * 24.0) + uSeedOffset * 2.1;
+    vec3 sw = s * 0.4;
+    vec3 warp = vec3(pFbm4(sw), pFbm4(sw + vec3(17.3, 5.1, 9.7)) * 0.4, pFbm4(sw + vec3(41.7, 23.9, 3.3)));
+    return (pFbm5(s + (warp - 0.5) * 4.0) - 0.5) * 2.2;
+  }
+
+  /*
+   * latDetail: extra signed latitude displacement supplied by the runtime close-up layer
+   * (0 when baking). Displacing latitude, not brightness, keeps band edges razor-sharp and
+   * makes them curl fractally at every zoom.
+   */
+  vec3 evalGasAlbedoDetailed(vec3 p, float latDetail, float cloudDetail) {
     vec3 q = p * 2.6 + uSeedOffset;
     float w1 = pFbm4(q * 1.2);
     float w2 = pFbm4(q * 3.1 + vec3(w1 * 1.6, -w1, w1 * 0.7));
     // Latitude wavers with turbulence so bands never look ruler-straight
     float lat = p.y + (w1 - 0.5) * 0.07 + (w2 - 0.5) * 0.03;
+    lat += gasTurbulenceLat(p, lat, w1, w2) + latDetail;
 
     float broad = 0.5 + 0.5 * sin(lat * 7.0 + 0.6);
     float mid = 0.5 + 0.5 * sin(lat * 19.0 + w1 * 2.2);
     float fine = 0.5 + 0.5 * sin(lat * 53.0 + w2 * 4.0);
+    // Many thin belts (turbulent planets only): resolve as you approach
+    float thin = 0.5 + 0.5 * sin(lat * 137.0 + w1 * 5.0 + w2 * 3.0);
+    float hair = 0.5 + 0.5 * sin(lat * 311.0 + w2 * 9.0);
     // Long thin streaks along longitude (noise stretched ×10 in latitude)
     float streak = pNoise(vec3(p.x * 5.0, lat * 60.0, p.z * 5.0) + uSeedOffset);
 
-    // Soft, mostly broad banding (the references are smooth, not turbulent)
-    float tone = broad * 0.62 + mid * 0.22 + fine * 0.09 + streak * 0.07;
+    // Soft, mostly broad banding; turbulent planets trade some of it for fine belts
+    float tb = uTurbulence;
+    float tone = broad * (0.62 - 0.14 * tb) + mid * 0.22 + fine * (0.09 + 0.04 * tb) + streak * 0.07
+      + thin * 0.07 * tb + hair * 0.03 * tb;
     vec3 col = mix(uBandDeep, uBandLight, smoothstep(0.1, 0.95, tone));
+    if (uTurbulence > 0.0) {
+      // Swirled cloud tops: darker troughs, brighter crests within every belt
+      float ct = gasCloudTexture(p, lat) + cloudDetail;
+      col *= 1.0 + ct * 0.24 * uTurbulence;
+      col = mix(col, uBandLight, clamp(ct, 0.0, 1.0) * 0.22 * uTurbulence);
+    }
 
     // Warm accent bands confined to a few latitudes, broken up by the fine streaks
     float accentBand = smoothstep(0.62, 0.95, 0.5 + 0.5 * sin(lat * 11.0 + 2.1 + w1 * 1.5));
@@ -606,6 +654,10 @@ const GAS_FIELD_GLSL = /* glsl */ `
     float eye = 1.0 - smoothstep(0.35, 1.0, r);
     col = mix(col, uStormColor, eye * 0.55);
     return col;
+  }
+
+  vec3 evalGasAlbedo(vec3 p) {
+    return evalGasAlbedoDetailed(p, 0.0, 0.0);
   }
 
   // High white cirrus density for the cloud deck (0..1)
@@ -622,7 +674,7 @@ const GAS_FIELD_GLSL = /* glsl */ `
     float r = stormRadius(p);
     float rim = smoothstep(0.75, 1.0, r) * (1.0 - smoothstep(1.0, 1.7, r));
     float companion = rim * smoothstep(0.55, 0.9, n1 + n2 * 0.4) * 0.7;
-    return clamp(streaks * belts * 0.6 + companion, 0.0, 1.0);
+    return clamp((streaks * belts * 0.6 + companion) * uCirrusAmount, 0.0, 1.0);
   }
 `;
 
@@ -690,9 +742,9 @@ const GAS_SURFACE_BAKED_FRAG = /* glsl */ `
   uniform samplerCube uSurfaceAlbedoCube;
   uniform samplerCube uCloudCube;
   uniform float uCubeTexel;
-  uniform vec3 uSeedOffset;
   ${NOISE_GLSL}
   ${PLANET_DETAIL_GLSL}
+  ${GAS_FIELD_GLSL}
   ${GAS_LIGHTING_GLSL}
 
   void main() {
@@ -702,13 +754,25 @@ const GAS_SURFACE_BAKED_FRAG = /* glsl */ `
     vec3 p = normalize(vLocalDir);
     vec3 albedo = textureCube(uSurfaceAlbedoCube, p).rgb;
 
-    // Close-up: fine streaky turbulence (noise stretched ×6 in latitude) so the bands keep
-    // resolving into thinner wisps as you descend
     float fp = length(fwidth(p));
     float detailMix = detailBlend(fp, uCubeTexel);
     if (detailMix > 0.001) {
-      vec3 sp = vec3(p.x, p.y * 6.0, p.z);
-      albedo *= 1.0 + evalDetailNoise(sp, fp * 6.0, 0.07, 0.6, uSeedOffset) * detailMix;
+      // Close-up: re-evaluate the band field live (pixel-exact, no texel blur) with the
+      // latitude displaced by detail octaves, so belt edges stay sharp and keep curling into
+      // finer eddies as you descend. Octaves are warped by a coarser octave set for swirl.
+      // Mildly latitude-stretched space (flow runs along the jets), domain-warped by two coarse
+      // swirl fields about one base wavelength deep → curling, marbled cloud structure
+      vec3 sp = vec3(p.x, p.y * 2.5, p.z);
+      float spFp = fp * 2.5;
+      float sw1 = evalDetailNoise(sp * 0.5, spFp * 0.5, 1.0, 0.5, uSeedOffset * 0.7);
+      float sw2 = evalDetailNoise(sp * 0.5, spFp * 0.5, 1.0, 0.5, uSeedOffset * 0.7 + vec3(31.7, 7.3, 19.1));
+      vec3 wp = sp + vec3(sw1, sw2 * 0.35, sw2) * (1.1 / DETAIL_BASE_FREQ);
+      float latD = evalDetailNoise(wp, spFp, 0.0011, 0.5, uSeedOffset) * (0.35 + 0.65 * uTurbulence);
+      // Cloud-top texture continues the baked gasCloudTexture spectrum at matching amplitude
+      float cloudD = evalDetailNoise(wp, spFp, 0.1, 0.52, uSeedOffset * 1.9);
+      vec3 liveAlbedo = evalGasAlbedoDetailed(p, latD * detailMix, cloudD * detailMix);
+      if (uTurbulence <= 0.0) liveAlbedo *= 1.0 + cloudD;
+      albedo = mix(albedo, liveAlbedo, detailMix);
     }
 
     float ca = cos(uCloudDeltaYaw);
@@ -872,8 +936,12 @@ function createColossalAtmoPlanet(
   const useBaked = Boolean(bake && renderer);
   const isGas = cfg.surfaceStyle === 'gas';
   const fullCubeSize = isMobile ? 512 : 1024;
+  // Gas giants bake only two cubes (no relief normals), so their albedo can afford one step
+  // more resolution: thin belts & eddies stay crisp all the way until live detail takes over
+  const fullGasAlbedoSize = isMobile ? 1024 : 2048;
   let detail = textureDetail;
   const cubeSize = () => (detail === TEXTURE_DETAIL.HIGH ? fullCubeSize : LOW_DETAIL_CUBE_SIZE);
+  const gasAlbedoSize = () => (detail === TEXTURE_DETAIL.HIGH ? fullGasAlbedoSize : LOW_DETAIL_CUBE_SIZE);
 
   // Inner spinning pivot so axial tilt applies cleanly to surface & clouds
   const tiltPivot = new THREE.Group();
@@ -913,7 +981,9 @@ function createColossalAtmoPlanet(
     uAccentAmount: { value: cfg.bands?.accentAmount ?? 0.5 },
     uStormColor: { value: new THREE.Color(cfg.storm?.color || '#1a2f7a') },
     uStormDir: { value: new THREE.Vector3(...(cfg.storm?.dir || [0, -0.3, 1])).normalize() },
-    uStormSize: { value: new THREE.Vector2(...(cfg.storm?.size || [0, 0])) }
+    uStormSize: { value: new THREE.Vector2(...(cfg.storm?.size || [0, 0])) },
+    uTurbulence: { value: cfg.bands?.turbulence ?? 0 },
+    uCirrusAmount: { value: cfg.bands?.cirrus ?? 1 }
   };
 
   // ---------- 2. Swirling Cyclonic Cloud Deck ----------
@@ -937,7 +1007,9 @@ function createColossalAtmoPlanet(
     uAccentAmount: surfaceUniforms.uAccentAmount,
     uStormColor: surfaceUniforms.uStormColor,
     uStormDir: surfaceUniforms.uStormDir,
-    uStormSize: surfaceUniforms.uStormSize
+    uStormSize: surfaceUniforms.uStormSize,
+    uTurbulence: surfaceUniforms.uTurbulence,
+    uCirrusAmount: surfaceUniforms.uCirrusAmount
   };
 
   let albedoCubeRT = null;
@@ -957,10 +1029,12 @@ function createColossalAtmoPlanet(
         uAccentAmount: surfaceUniforms.uAccentAmount,
         uStormColor: surfaceUniforms.uStormColor,
         uStormDir: surfaceUniforms.uStormDir,
-        uStormSize: surfaceUniforms.uStormSize
+        uStormSize: surfaceUniforms.uStormSize,
+        uTurbulence: surfaceUniforms.uTurbulence,
+        uCirrusAmount: surfaceUniforms.uCirrusAmount
       };
       albedoCubeRT = bakeShaderToCubeRenderTarget(renderer, {
-        size: cubeSize(),
+        size: gasAlbedoSize(),
         type: THREE.UnsignedByteType,
         generateMipmaps: true,
         fragmentShader: GAS_BAKE_ALBEDO_FRAG,
@@ -978,7 +1052,7 @@ function createColossalAtmoPlanet(
       surfaceUniforms.uSurfaceAlbedoCube.value = albedoCubeRT.texture;
       surfaceUniforms.uCloudCube.value = cloudCubeRT.texture;
       cloudUniforms.uCloudCube.value = cloudCubeRT.texture;
-      surfaceUniforms.uCubeTexel.value = cubeTexelSize(cubeSize());
+      surfaceUniforms.uCubeTexel.value = cubeTexelSize(gasAlbedoSize());
       cloudUniforms.uCubeTexel.value = cubeTexelSize(cubeSize());
       return;
     }
@@ -1291,8 +1365,8 @@ function createColossalAtmoPlanet(
       fog: false
     });
     const rings = new THREE.Mesh(ringGeo, ringMat);
-    rings.rotation.x = Math.PI * 0.42;
-    rings.rotation.y = 0.22;
+    // Rings orbit the equator (aligned with the gas bands); use axialTilt to angle them
+    rings.rotation.x = Math.PI * 0.5;
     tiltPivot.add(rings);
     ringInfo = { mesh: rings, innerRadius: ringInner, outerRadius: ringOuter };
   }

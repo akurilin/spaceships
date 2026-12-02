@@ -137,17 +137,48 @@ export const MAPS = [
         seed: 911,
         name: 'Thalassa',
         type: 'planet',
-        shaderStyle: 'classic',
+        shaderStyle: 'colossal-atmo',
+        surfaceStyle: 'gas',
         // Saturn-sized ringed giant on an outer orbit — a point of light until you mini-warp out
         direction: [0.55, 0.15, 0.82],
         distance: au(0.62),
         radius: km(58000),
         collidable: true,
+        atmosphereFloorScale: 1.01,
         rotationSpeed: 0.0006,
-        baseColor: '#c9b48a',
-        secondaryColor: '#7a6a52',
-        shadowTint: '#061524',
+        cloudRotationSpeed: 0.0007,
+        // Rings sit on the equator; this tilt keeps them where the old classic build had them
+        axialTilt: [-0.283, 0.0, 0.24],
+        // Saturn golds, with full turbulence: eddies, festoons & many thin belts up close
+        bands: {
+          deep: '#9e8458',
+          light: '#f6e8c6',
+          accent: '#d29a5c',
+          accentAmount: 0.45,
+          turbulence: 1.0,
+          cirrus: 0.5
+        },
+        storm: {
+          color: '#f2e6c8',
+          dir: [0.35, 0.3, 0.89],
+          size: [0.06, 0.034]
+        },
+        shadowTint: '#120c06',
         atmoColor: '#e8d6a8',
+        atmosphere: {
+          rayleighInner: '#f2deb0',
+          rayleighOuter: '#9a7a46',
+          terminatorColor: '#e09454',
+          cloudColor: '#fbf4e2',
+          cloudShadowColor: '#6a5536',
+          auroraColor: '#f3d9a0',
+          auroraSecondary: '#d8b0ff',
+          shellScale: 1.02,
+          cloudScale: 1.002,
+          density: 0.8,
+          auroraStrength: 0.05,
+          stormIntensity: 1.0
+        },
         hasRings: true,
         ringColor: '#d8c8a0'
       }
