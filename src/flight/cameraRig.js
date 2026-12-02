@@ -22,6 +22,22 @@ const WARP_LOOK_SMOOTHING = 12.0;
  * eases out to what full throttle used to look like (old boost pullback + old boost lag).
  */
 const WARP_EXTRA_PULLBACK = 2.8;
+/*
+ * Acceleration surge — a brief, subtle change in chase distance that sells a change in speed
+ * (regular throttle only; mini-warp and warp arrival have their own framing):
+ *
+ *   speed   ──╱‾‾‾‾‾‾‾‾‾‾‾‾╲___      W pushes speed up, release coasts it back down
+ *   gap     ──╱╲_________ ╲╱──      camera drops back, catches up; ship drifts closer, settles
+ *
+ * The ship's acceleration (u/s²) is mapped through a soft clamp to a target offset of at most
+ * ±ACCEL_SURGE_DISTANCE, and the live offset eases toward it. Once speed stops changing the
+ * target is zero again, so the camera returns to its one resting framing.
+ */
+const ACCEL_SURGE_DISTANCE = 2.2; // Max extra gap (u) while speeding up; same amount closer when slowing
+const ACCEL_SURGE_IN_RATE = 2.6; // 1/s how quickly the gap opens/closes as acceleration builds
+const ACCEL_SURGE_OUT_RATE = 1.9; // 1/s how quickly the camera settles back once speed holds (~1 s)
+// Acceleration (u/s²) that gives ~76% of ACCEL_SURGE_DISTANCE; a full W push peaks near 55 u/s²
+const ACCEL_SURGE_REFERENCE = 30;
 const MIN_ZOOM_OFFSET = -8.5; // close-up inspection behind the ship
 const MAX_ZOOM_OFFSET = 26.0; // wide panoramic pull-back
 
@@ -40,6 +56,9 @@ export class CameraRig {
     this.currentUp = new THREE.Vector3(0, 1, 0);
     this.currentFov = 54;
     this.smoothBoost = 0;
+    // Acceleration surge state: signed extra chase gap (u) and last frame's speed (null = unset)
+    this.accelSurge = 0;
+    this._prevSpeed = null;
 
     this._desiredPos = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
@@ -68,6 +87,27 @@ export class CameraRig {
 
   setMode(mode) {
     this.mode = mode;
+    this._resetAccelSurge();
+  }
+
+  _resetAccelSurge() {
+    this.accelSurge = 0;
+    this._prevSpeed = null;
+  }
+
+  /**
+   * Eases the acceleration surge toward the gap the ship's current acceleration calls for.
+   * Suppressed (target 0) during mini-warp / warp arrival, which own the framing there.
+   */
+  _updateAccelSurge(dt, speed, suppressed) {
+    if (dt <= 0) return;
+    const accel = this._prevSpeed === null ? 0 : (speed - this._prevSpeed) / dt;
+    this._prevSpeed = speed;
+    const target = suppressed ? 0 : ACCEL_SURGE_DISTANCE * Math.tanh(accel / ACCEL_SURGE_REFERENCE);
+    // Building (bigger target, or flipped sign) uses the in-rate; settling back uses the out-rate
+    const building = Math.abs(target) > Math.abs(this.accelSurge) || target * this.accelSurge < 0;
+    const rate = building ? ACCEL_SURGE_IN_RATE : ACCEL_SURGE_OUT_RATE;
+    this.accelSurge += (target - this.accelSurge) * (1 - Math.exp(-rate * dt));
   }
 
   /** Immediately snaps the chase camera cleanly behind the ship's current spawn pose. */
@@ -84,6 +124,7 @@ export class CameraRig {
 
     this.smoothZoomOffset = this.zoomOffset;
     this.smoothBoost = flight.boostFactor ?? 0;
+    this._resetAccelSurge();
     this.currentPos
       .copy(flight.position)
       .addScaledVector(this._shipForward, -followDist)
@@ -188,8 +229,10 @@ export class CameraRig {
       const warpLevel = hyperActive ? hyperState.level : 0;
       const warpPull = warpLevel * (WARP_EXTRA_PULLBACK + (boostSpeed - cruiseSpeed) / CHASE_POS_SMOOTHING);
       const boostPull = (warpActive ? (warpState.throttleBoost || 0) * WARP_CAMERA_PULLBACK : 0) + warpPull;
+      this._updateAccelSurge(dt, flight.speed ?? 0, warpActive || hyperActive);
       const followDist =
-        Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull) + cruiseTrail;
+        Math.max(6.5, 15.8 + this.smoothZoomOffset + portraitFactor * 13.0 + boostPull + this.accelSurge) +
+        cruiseTrail;
       const followHeight = Math.max(1.8, 4.2 + this.zoomOffset * 0.14 + portraitFactor * 2.2);
 
       // Subtle turn lead offset so the ship shifts slightly opposite the turn direction
