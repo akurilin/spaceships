@@ -36,8 +36,9 @@ const NOMINAL_VIEW_HEIGHT_PX = 1000;
 const NOMINAL_FOV_DEG = 60;
 const IMPOSTOR_SIZE_PX = 3;
 // Far-pass clip planes: near sits at this fraction of the gap to the nearest body's outer
-// geometry, far just past the farthest body's back side (radius × FAR_BODY_EXTENT)
-const FAR_NEAR_FRACTION = 0.5;
+// geometry (after the screen-corner correction in syncFarCamera), far just past the farthest
+// body's back side (radius × FAR_BODY_EXTENT)
+const FAR_NEAR_FRACTION = 0.7;
 const FAR_NEAR_MIN = 1;
 const FAR_BODY_EXTENT = 2.2;
 const CLOUD_ENVELOPE = 1.01; // Outermost layer that faces the camera (surface + cloud deck)
@@ -1370,7 +1371,14 @@ export class SpaceEnvironment {
       farthest = Math.max(farthest, dist + c.radius * FAR_BODY_EXTENT);
     }
 
-    const near = Number.isFinite(nearest) ? Math.max(FAR_NEAR_MIN, nearest * FAR_NEAR_FRACTION) : DEFAULT_FAR_NEAR;
+    // The near plane is flat, so a point at distance d seen in a screen corner only has view
+    // depth d·cos(cornerAngle). Scale by that worst case or wide warp FOVs (≈95°, corner ≈ 64°)
+    // slice the near side of a planet off along a diagonal in the corners.
+    const halfFovTan = Math.tan(THREE.MathUtils.degToRad(farCamera.fov) * 0.5);
+    const cornerCos = Math.cos(Math.atan(halfFovTan * Math.hypot(1, farCamera.aspect)));
+    const near = Number.isFinite(nearest)
+      ? Math.max(FAR_NEAR_MIN, nearest * cornerCos * FAR_NEAR_FRACTION)
+      : DEFAULT_FAR_NEAR;
     setClip(farCamera, near, Math.max(farthest, near * 10));
   }
 

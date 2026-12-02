@@ -66,6 +66,7 @@ export function createPauseMenu({
         <span><kbd>SHIFT</kbd>Mini-Warp</span>
         <span><kbd>I</kbd>Toggle Info</span>
         <span><kbd>U</kbd>Screenshot Mode</span>
+        <span><kbd>P</kbd>Freeze Frame</span>
       </div>
     </div>
   `;

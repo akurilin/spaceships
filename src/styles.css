@@ -1991,3 +1991,11 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* Freeze frame (P): halt every CSS animation & transition so a screenshot is exact */
+body.freeze-frame *,
+body.freeze-frame *::before,
+body.freeze-frame *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}

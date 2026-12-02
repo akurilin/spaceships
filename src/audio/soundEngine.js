@@ -22,6 +22,13 @@ export class SoundEngine {
     this._lastShieldImpactTime = -1;
   }
 
+  /** Freeze frame: suspend the whole audio graph so drones & tails stop dead, then resume. */
+  setFrozen(frozen) {
+    if (!this.started || !this.ctx) return;
+    const op = frozen ? this.ctx.suspend() : this.ctx.resume();
+    op.catch(() => {});
+  }
+
   init() {
     if (!this.enabled) return;
     if (this.started) {

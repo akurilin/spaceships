@@ -477,6 +477,8 @@ document.addEventListener('pointerlockchange', () => {
     suppressPauseOnUnlock = false;
     return;
   }
+  // Freeze frame must never pop a menu over the view it's holding still
+  if (freezeFrame) return;
   const modalOpen =
     !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden');
   if (appMode === 'flight' && !isMobile && !modalOpen && document.hasFocus() && !pauseMenu.isOpen()) {
@@ -1622,6 +1624,100 @@ svBtnMenu.addEventListener('click', () => {
   enterMenu({ syncUrl: true });
 });
 
+// ======================== FREEZE FRAME (P) ========================
+/*
+ * P toggles a total standstill for screenshotting bugs, without any menu over the view:
+ *
+ *   simulation & rendering  → skipped (the canvas keeps showing the exact last frame)
+ *   mouse / touch / keys    → swallowed in the capture phase before any game listener
+ *                             (key-ups still pass so a key released mid-freeze isn't stuck)
+ *   audio                   → AudioContext suspended
+ *   HUD CSS animations      → paused via body.freeze-frame
+ *   lost pointer lock       → no pause menu (e.g. the OS screenshot tool grabbing focus)
+ *
+ * P again (or Esc) resumes; the frozen interval is discarded so nothing jumps forward.
+ */
+const FREEZE_KEY = 'KeyP';
+const FREEZE_BLOCKED_EVENTS = [
+  'mousemove',
+  'mousedown',
+  'mouseup',
+  'click',
+  'dblclick',
+  'wheel',
+  'contextmenu',
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'touchstart',
+  'touchmove',
+  'touchend'
+];
+let freezeFrame = false;
+let audioPaused = false;
+
+function setFreezeFrame(on) {
+  if (freezeFrame === on) return;
+  freezeFrame = on;
+  document.body.classList.toggle('freeze-frame', on);
+  syncAudioPause();
+  if (!on) clock.getDelta(); // drop the frozen interval so dt doesn't spike on resume
+}
+
+/**
+ * Menu pause: in flight, the Esc pause menu (and Settings / Developer opened from it) stops
+ * the simulation completely. Unlike freeze frame it keeps re-rendering the same moment, so
+ * settings changes (bloom, FOV, HUD…) still preview live behind the menu.
+ */
+function isMenuPaused() {
+  return (
+    appMode === 'flight' &&
+    (pauseMenu.isOpen() ||
+      !settingsModal.classList.contains('hidden') ||
+      !developerModal.classList.contains('hidden'))
+  );
+}
+
+/** Suspends audio whenever the game is frozen or menu-paused; resumes when neither. */
+function syncAudioPause() {
+  const want = freezeFrame || isMenuPaused();
+  if (want === audioPaused) return;
+  audioPaused = want;
+  sound.setFrozen(want);
+}
+
+// stopImmediatePropagation (not just stopPropagation) also blocks other listeners registered
+// on window itself, e.g. the global hotkey handler below
+function swallowWhileFrozen(e) {
+  if (!freezeFrame) return;
+  e.stopImmediatePropagation();
+  if (e.cancelable) e.preventDefault();
+}
+for (const type of FREEZE_BLOCKED_EVENTS) {
+  window.addEventListener(type, swallowWhileFrozen, { capture: true, passive: false });
+}
+
+window.addEventListener(
+  'keydown',
+  (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const plainKey = !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (e.code === FREEZE_KEY && plainKey && (appMode === 'flight' || appMode === 'shipview')) {
+      setFreezeFrame(!freezeFrame);
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      return;
+    }
+    if (freezeFrame) {
+      if (e.code === 'Escape') setFreezeFrame(false);
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  },
+  { capture: true }
+);
+
 // Global hotkeys (Developer Visualizer quick-jumps + Modal Escape)
 window.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
@@ -1732,6 +1828,8 @@ function onResize() {
   renderer.setSize(w, h);
   composer.setSize(w, h);
   bloomPass.setSize(w, h);
+  // Resizing clears the canvas; redraw the identical frozen state so it doesn't go blank
+  if (freezeFrame) renderFrame();
 }
 window.addEventListener('resize', onResize);
 
@@ -1756,7 +1854,9 @@ const runtimeApi = {
   selectShip: (shipId) => {
     selectShip(shipId, { syncUrl: true });
     if (appMode === 'shipview' && activeDevView === 'ships') focusShipBay(shipId, false);
-  }
+  },
+  setFreezeFrame: (on) => setFreezeFrame(Boolean(on)),
+  isFrozen: () => freezeFrame
 };
 
 if (import.meta.env.DEV) {
@@ -1765,6 +1865,8 @@ if (import.meta.env.DEV) {
     renderer,
     scene,
     camera,
+    farScene,
+    farCamera,
     composer,
     get environment() {
       return environment;
@@ -1804,6 +1906,16 @@ let elapsed = 0;
 
 function animate() {
   requestAnimationFrame(animate);
+  syncAudioPause();
+  // Freeze frame (P): no updates and no new render — the canvas holds the last frame
+  if (freezeFrame) return;
+  // Menu pause (Esc): simulation stands still, the same frame keeps rendering under the menu.
+  // Elapsed time is discarded so nothing jumps forward on resume.
+  if (isMenuPaused() && !loadingScreen.visible) {
+    clock.getDelta();
+    renderFrame();
+    return;
+  }
   const dt = Math.min(clock.getDelta(), 0.05);
 
   // Traditional static starting menu or mid-transition load: pause 3D loop until scene is ready
