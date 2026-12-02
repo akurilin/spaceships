@@ -697,6 +697,7 @@ export class PlanetsShowcaseEnvironment {
         name: 'Jupiter Shader',
         type: 'planet',
         shaderStyle: 'jupiter-shader',
+        rotationSpeed: 0.009,
         atmoColor: '#b39980',
         hasRings: false
       }

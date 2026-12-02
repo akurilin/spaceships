@@ -2144,7 +2144,7 @@ function createJupiterShaderPlanet(cfg, sunDirVec) {
       if (worldPos) {
         haloUniforms.uPlanetCenter.value.copy(worldPos);
       }
-      surfaceUniforms.uTime.value += animDt * (cfg.shaderSpeed ?? 0.1);
+      surfaceUniforms.uTime.value += animDt * (cfg.shaderSpeed ?? 1.0);
       planet.rotation.y += dt * (cfg.rotationSpeed ?? 0.008);
     }
   };
