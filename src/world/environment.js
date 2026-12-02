@@ -13,8 +13,69 @@ import {
   createAsteroidPBRTextures,
   createGlowSpriteTexture
 } from '../textures/proceduralTextures.js';
-import { createCelestialBody } from './planetBuilder.js';
+import { createCelestialBody, PLANET_LOD, TEXTURE_DETAIL } from './planetBuilder.js';
 import { buildDebrisCatalog } from './debrisCatalog.js';
+
+/*
+ * Real-scale celestial LOD & far-pass tuning (all pixel values are on-screen radius in CSS px).
+ *
+ *   radius px:  0 ──── 1.5 ─────────── 60 ────────────▶
+ *               POINT  │     LOW        │     FULL
+ *               (dot)  │ coarse sphere  │ authored spheres
+ *
+ * Upward transitions use a ×LOD_HYSTERESIS higher threshold so a body sitting on a boundary
+ * never flickers between tiers.
+ */
+const LOD_POINT_MAX_PX = 1.5;
+const LOD_LOW_MAX_PX = 60;
+const LOD_HYSTERESIS = 1.2;
+// First time a body exceeds this radius its cubemaps re-bake at full resolution (one-way)
+const TEXTURE_UPGRADE_PX = 40;
+// Nominal view used to guess spawn-time texture detail before the first real frame
+const NOMINAL_VIEW_HEIGHT_PX = 1000;
+const NOMINAL_FOV_DEG = 60;
+const IMPOSTOR_SIZE_PX = 3;
+// Far-pass clip planes: near sits at this fraction of the gap to the nearest body's outer
+// geometry, far just past the farthest body's back side (radius × FAR_BODY_EXTENT)
+const FAR_NEAR_FRACTION = 0.5;
+const FAR_NEAR_MIN = 1;
+const FAR_BODY_EXTENT = 2.2;
+const CLOUD_ENVELOPE = 1.01; // Outermost layer that faces the camera (surface + cloud deck)
+const RING_ENVELOPE = 2.1;
+const DEFAULT_FAR_NEAR = 1;
+const DEFAULT_FAR_FAR = 1e6;
+const DUST_OPACITY = 0.72;
+
+/** On-screen radius in pixels of a sphere of `radius` at `dist` (centre distance). */
+function projectedRadiusPx(radius, dist, fovDeg, viewHeightPx) {
+  const angR = Math.asin(Math.min(1, radius / Math.max(dist, 1e-6)));
+  const halfFov = THREE.MathUtils.degToRad(fovDeg) * 0.5;
+  return (Math.tan(Math.min(angR, 1.4)) / Math.tan(halfFov)) * viewHeightPx * 0.5;
+}
+
+function setClip(camera, near, far) {
+  if (camera.near === near && camera.far === far) return;
+  camera.near = near;
+  camera.far = far;
+  camera.updateProjectionMatrix();
+}
+
+/** Single-vertex dot standing in for a body smaller than ~1.5 px on screen. */
+function createImpostorPoint(spec) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  const mat = new THREE.PointsMaterial({
+    color: new THREE.Color(spec.atmoColor || spec.baseColor || spec.shallowColor || '#ffffff'),
+    size: IMPOSTOR_SIZE_PX,
+    sizeAttenuation: false,
+    depthWrite: false,
+    fog: false
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  pts.visible = false;
+  return pts;
+}
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -541,7 +602,16 @@ export function createHyperDerelictStation(hullMat, darkMat, gunmetalMat, accent
 }
 
 export class SpaceEnvironment {
-  constructor(scene, initialSector, { renderer = null, isMobile = false, mergeMeshes = true, bakeShaders = true } = {}) {
+  /**
+   * @param farScene  separate scene rendered first with its own clip planes (see syncFarCamera);
+   *                  real-scale planets live there so their million-unit depth range never
+   *                  costs the ship & debris any depth precision.
+   */
+  constructor(
+    scene,
+    initialSector,
+    { renderer = null, isMobile = false, mergeMeshes = true, bakeShaders = true, farScene = null } = {}
+  ) {
     this.scene = scene;
     this.renderer = renderer;
     this.isMobile = isMobile;
@@ -566,11 +636,15 @@ export class SpaceEnvironment {
     this.celestialGroup = new THREE.Group();
     this.megaGroup = new THREE.Group();
     this.heroGroup = new THREE.Group();
-    this.root.add(this.celestialGroup);
+    (farScene || this.root).add(this.celestialGroup);
     this.root.add(this.megaGroup);
     this.root.add(this.heroGroup);
 
     this._worldSpheres = [];
+    // 1 = local asteroid/debris/cloud/dust fields fully present, 0 = thinned out (high warp speed)
+    this.fieldPresence = 1;
+    this._camDir = new THREE.Vector3();
+    this._sunDir = new THREE.Vector3(0, 0, -1);
     this._shipBroadCenter = new THREE.Vector3();
     this._planetRadial = new THREE.Vector3();
 
@@ -845,7 +919,7 @@ export class SpaceEnvironment {
       color: 0xffe8b0,
       size: 1.45,
       transparent: true,
-      opacity: 0.72,
+      opacity: DUST_OPACITY,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     });
@@ -881,26 +955,47 @@ export class SpaceEnvironment {
           ...(sector.secondMoon ? [{ ...sector.secondMoon, parallax: 0.91, rotationSpeed: -0.014 }] : [])
         ];
 
+    this._sunDir.copy(sunDir);
+    const spawnPos = new THREE.Vector3(...(sector.spawn?.position || [0, 0, 0]));
     for (const spec of celestialSpecs) {
-      const anchor = new THREE.Vector3(...spec.position);
-      const built = createCelestialBody(spec, sunDir, {
+      // Real-scale bodies are authored as direction + distance from the map origin
+      const anchor = spec.direction
+        ? new THREE.Vector3(...spec.direction).normalize().multiplyScalar(spec.distance)
+        : new THREE.Vector3(...(spec.position || [0, 0, 0]));
+      // Bake cubemaps small for bodies that start as specks; they upgrade once they loom large
+      const spawnPx = projectedRadiusPx(
+        spec.radius,
+        anchor.distanceTo(spawnPos),
+        NOMINAL_FOV_DEG,
+        NOMINAL_VIEW_HEIGHT_PX
+      );
+      const built = createCelestialBody({ ...spec, position: anchor.toArray() }, sunDir, {
         renderer: this.renderer,
         isMobile: this.isMobile,
-        bake: this.bakeShaders
+        bake: this.bakeShaders,
+        textureDetail: spawnPx > TEXTURE_UPGRADE_PX ? TEXTURE_DETAIL.HIGH : TEXTURE_DETAIL.LOW
       });
       built.group.position.copy(anchor);
       this.celestialGroup.add(built.group);
 
+      const impostor = createImpostorPoint(spec);
+      impostor.position.copy(anchor);
+      this.celestialGroup.add(impostor);
+
+      const floorScale = spec.atmosphereFloorScale ?? 1.028;
       const entry = {
         spec,
         anchor,
-        parallax: spec.parallax ?? 0.93,
         radius: spec.radius,
-        collidable: Boolean(spec.collidable),
-        floorRadius: spec.radius * (spec.atmosphereFloorScale ?? 1.028),
-        exclusionRadius: spec.radius * ((spec.atmosphereFloorScale ?? 1.028) + 0.045),
+        collidable: spec.collidable ?? true,
+        floorRadius: spec.radius * floorScale,
+        exclusionRadius: spec.radius * (floorScale + 0.045),
         group: built.group,
-        obj: built
+        obj: built,
+        impostor,
+        impostorColor: impostor.material.color.clone(),
+        lodTier: PLANET_LOD.FULL,
+        pixelRadius: spawnPx
       };
       this.celestials.push(entry);
 
@@ -1189,6 +1284,96 @@ export class SpaceEnvironment {
     }
   }
 
+  /**
+   * Floating origin: main.js re-centres the world on the ship whenever it strays far from the
+   * origin, so float32 GPU maths never sees huge coordinates (the moon is ~2e7 u away).
+   * Everything that stores an absolute position moves by `shift`; wrap-around fields move too
+   * so their layout around the ship is unchanged (no visible pop).
+   */
+  rebase(shift) {
+    for (const c of this.celestials) c.anchor.add(shift);
+    for (const child of this.megaGroup.children) child.position.add(shift);
+    for (const child of this.heroGroup.children) child.position.add(shift);
+    for (const grp of this.asteroidGroups) for (const a of grp.items) a.pos.add(shift);
+    for (const grp of this.debrisGroups) for (const d of grp.items) d.pos.add(shift);
+    for (const c of this.cloudSprites) c.sprite.position.add(shift);
+    const arr = this.dustGeo.attributes.position.array;
+    for (let i = 0; i < arr.length; i += 3) {
+      arr[i] += shift.x;
+      arr[i + 1] += shift.y;
+      arr[i + 2] += shift.z;
+    }
+    this.dustGeo.attributes.position.needsUpdate = true;
+  }
+
+  /**
+   * Thins the local fields out at extreme warp speeds: at hundreds of km/s the ship crosses the
+   * whole wrap cube every frame, so rocks would just flicker randomly. 0..1, 1 = fully present.
+   */
+  setFieldPresence(presence) {
+    this.fieldPresence = THREE.MathUtils.clamp(presence, 0, 1);
+  }
+
+  _asteroidLimit(items) {
+    return Math.floor(items.length * this.activeAsteroidDensity * this.fieldPresence);
+  }
+
+  _debrisLimit(grp) {
+    return Math.floor(grp.items.length * this.activeDebrisDensity * (grp.activeWeight ?? 1.0) * this.fieldPresence);
+  }
+
+  /**
+   * Per-frame celestial view update, called right before rendering:
+   *  - picks each body's LOD tier & texture detail from its on-screen radius
+   *  - tints impostor dots by phase (a backlit crescent planet reads dimmer)
+   *  - fits farCamera's near/far tightly around the visible bodies for depth precision
+   */
+  syncFarCamera(farCamera, viewHeightPx) {
+    this.celestialGroup.visible = this.root.visible;
+    if (!this.root.visible || this.celestials.length === 0) {
+      setClip(farCamera, DEFAULT_FAR_NEAR, DEFAULT_FAR_FAR);
+      return;
+    }
+
+    const camPos = farCamera.position;
+    let nearest = Infinity;
+    let farthest = 0;
+    for (const c of this.celestials) {
+      const dist = camPos.distanceTo(c.group.position);
+      const px = projectedRadiusPx(c.radius, dist, farCamera.fov, viewHeightPx);
+      c.pixelRadius = px;
+
+      // Tier selection with hysteresis
+      const tier = c.lodTier;
+      const pointMax = LOD_POINT_MAX_PX * (tier === PLANET_LOD.POINT ? LOD_HYSTERESIS : 1);
+      const lowMax = LOD_LOW_MAX_PX * (tier === PLANET_LOD.FULL ? 1 : LOD_HYSTERESIS);
+      const nextTier = px < pointMax ? PLANET_LOD.POINT : px < lowMax ? PLANET_LOD.LOW : PLANET_LOD.FULL;
+      if (nextTier !== tier) {
+        c.lodTier = nextTier;
+        c.obj.setLod?.(nextTier);
+      }
+      if (px > TEXTURE_UPGRADE_PX && c.obj.textureDetail === TEXTURE_DETAIL.LOW) {
+        c.obj.setTextureDetail(TEXTURE_DETAIL.HIGH);
+      }
+
+      c.impostor.visible = nextTier === PLANET_LOD.POINT;
+      if (c.impostor.visible) {
+        // Phase: 1 when we see the fully lit face, 0 when looking at the night side
+        this._camDir.subVectors(camPos, c.group.position).normalize();
+        const phase = 0.5 + 0.5 * this._camDir.dot(this._sunDir);
+        c.impostor.material.color.copy(c.impostorColor).multiplyScalar(0.25 + 0.75 * phase);
+        c.impostor.position.copy(c.group.position);
+      } else {
+        const envelope = c.spec.hasRings && dist < c.radius * RING_ENVELOPE ? RING_ENVELOPE : CLOUD_ENVELOPE;
+        nearest = Math.min(nearest, dist - c.radius * envelope);
+      }
+      farthest = Math.max(farthest, dist + c.radius * FAR_BODY_EXTENT);
+    }
+
+    const near = Number.isFinite(nearest) ? Math.max(FAR_NEAR_MIN, nearest * FAR_NEAR_FRACTION) : DEFAULT_FAR_NEAR;
+    setClip(farCamera, near, Math.max(farthest, near * 10));
+  }
+
   _isInsidePlanetExclusion(pos, extraPad = 0) {
     for (let i = 0; i < this.celestials.length; i++) {
       const c = this.celestials[i];
@@ -1207,18 +1392,10 @@ export class SpaceEnvironment {
   }
 
   update(dt, playerPos) {
-    // 1. Update all celestial bodies (real world-space planets & parallax moons)
+    // 1. Update all celestial bodies (real-scale world-space planets & moons)
     for (let i = 0; i < this.celestials.length; i++) {
       const c = this.celestials[i];
-      if (c.parallax > 0) {
-        c.group.position.set(
-          c.anchor.x + playerPos.x * c.parallax,
-          c.anchor.y + playerPos.y * c.parallax,
-          c.anchor.z + playerPos.z * c.parallax
-        );
-      } else {
-        c.group.position.copy(c.anchor);
-      }
+      c.group.position.copy(c.anchor);
       c.obj.update(dt, c.group.position);
     }
 
@@ -1245,7 +1422,7 @@ export class SpaceEnvironment {
 
     for (const grp of this.asteroidGroups) {
       const { lodMeshes, items } = grp;
-      const activeLimit = Math.floor(items.length * this.activeAsteroidDensity);
+      const activeLimit = this._asteroidLimit(items);
       let c0 = 0;
       let c1 = 0;
       let c2 = 0;
@@ -1315,7 +1492,7 @@ export class SpaceEnvironment {
     const debCullDistSq = (this.debrisFadeEnd + 25) * (this.debrisFadeEnd + 25);
     for (const grp of this.debrisGroups) {
       const { mesh, items } = grp;
-      const activeLimit = Math.floor(items.length * this.activeDebrisDensity * (grp.activeWeight ?? 1.0));
+      const activeLimit = this._debrisLimit(grp);
       let count = 0;
       for (let i = 0; i < activeLimit; i++) {
         const d = items[i];
@@ -1361,7 +1538,8 @@ export class SpaceEnvironment {
       const d = p.distanceTo(playerPos);
       const nearFade = THREE.MathUtils.smoothstep(d, 28, 95);
       const farFade = 1.0 - THREE.MathUtils.smoothstep(d, cSpan * 0.72, cSpan * 0.98);
-      c.sprite.material.opacity = c.baseOpacity * nearFade * farFade * (this.sector.clouds.opacity / 0.34);
+      c.sprite.material.opacity =
+        c.baseOpacity * nearFade * farFade * (this.sector.clouds.opacity / 0.34) * this.fieldPresence;
     }
 
     // 6. 3D space dust motes
@@ -1374,6 +1552,7 @@ export class SpaceEnvironment {
       arr[i + 2] = wrapCoord(arr[i + 2], playerPos.z, dSpan);
     }
     dustAttr.needsUpdate = true;
+    this.dustMat.opacity = DUST_OPACITY * this.fieldPresence;
   }
 
   /**
@@ -1413,7 +1592,7 @@ export class SpaceEnvironment {
     // 1. Asteroids (exact LOD1 triangle-mesh BVH + star-shaped inside test)
     for (let g = 0; g < this.asteroidGroups.length; g++) {
       const { colliderData, items } = this.asteroidGroups[g];
-      const activeLimit = Math.floor(items.length * this.activeAsteroidDensity);
+      const activeLimit = this._asteroidLimit(items);
       for (let i = 0; i < activeLimit; i++) {
         const a = items[i];
         if (a.active === false) continue;
@@ -1433,7 +1612,7 @@ export class SpaceEnvironment {
     for (let g = 0; g < this.debrisGroups.length; g++) {
       const grp = this.debrisGroups[g];
       const { colliderData, items } = grp;
-      const activeLimit = Math.floor(items.length * this.activeDebrisDensity * (grp.activeWeight ?? 1.0));
+      const activeLimit = this._debrisLimit(grp);
       for (let i = 0; i < activeLimit; i++) {
         const d = items[i];
         if (d.active === false) continue;

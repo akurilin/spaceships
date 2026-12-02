@@ -1,10 +1,16 @@
+import { km, au } from './units.js';
+
 /**
  * First-class Map definitions for DRIFT.
  *
  * Each map defines its own spawn vantage, celestial bodies (including real world-space
- * colossal planets and distant parallax moons), star/sun optical parameters, atmospheric
+ * colossal planets and moons), star/sun optical parameters, atmospheric
  * lighting & planetshine bounce, skybox nebula palette, and spatial megastructure /
  * asteroid / debris layout.
+ *
+ * Celestials use real-world scale (see units.js): `radius` and `distance` are world units built
+ * with km()/au(), and `direction` is the unit vector from the map origin (where the ship spawns)
+ * to the body's centre. e.g. Aurelia Prime is Neptune-sized with the spawn ~3,900 km up.
  */
 export const MAPS = [
   {
@@ -13,7 +19,7 @@ export const MAPS = [
     subtitle: 'Colossal Low-Orbit Rim',
     tag: 'LOW ORBIT',
     description:
-      'Skim the sunlit exosphere of super-world Aurelia under a distant ivory star, framed by drifting orbital relay wreckage.',
+      'Skim the banded cloud tops of the ice giant Aurelia under a distant ivory star, framed by drifting orbital relay wreckage.',
     accent: '#54bcd1',
     spawn: {
       position: [0, 2, 24],
@@ -37,7 +43,8 @@ export const MAPS = [
       sunHaloScale: 0.36,
       sunGlowPower: 22.0,
       sunStarburst: 0.65,
-      eclipsed: false
+      eclipsed: false,
+      sunDistanceAu: 1.02
     },
     lights: {
       sunColor: 0xfff1d0,
@@ -47,7 +54,7 @@ export const MAPS = [
       hemiIntensity: 0.48,
       rimColor: 0x64d0eb,
       rimIntensity: 0.68,
-      planetBounceColor: 0x54c2de,
+      planetBounceColor: 0x5f8ef0,
       planetBounceIntensity: 0.88,
       planetBounceDir: [0.87, -0.43, -0.24]
     },
@@ -62,54 +69,87 @@ export const MAPS = [
         name: 'Aurelia Prime',
         type: 'planet',
         shaderStyle: 'colossal-atmo',
-        position: [3060, -1520, -820],
-        radius: 3200,
-        parallax: 0.0,
+        // Neptune-sized ice giant. Spawn ~3,900 km above the cloud tops, so it fills the same
+        // share of sky as before (sin of angular radius ≈ 0.86)
+        surfaceStyle: 'gas',
+        direction: [3060, -1520, -820],
+        distance: km(24622 + 3900),
+        radius: km(24622),
         collidable: true,
-        atmosphereFloorScale: 1.024,
-        rotationSpeed: 0.0014,
-        cloudRotationSpeed: 0.0024,
+        // Collision floor ≈ 370 km above the cloud tops
+        atmosphereFloorScale: 1.015,
+        rotationSpeed: 0.0002,
+        cloudRotationSpeed: 0.0002,
         axialTilt: [0.18, 0.0, -0.26],
         seed: 73,
-        // Cohesive cerulean-sapphire ocean, turquoise reefs, weathered bronze-ochre continents & pale ice
-        oceanColor: '#0f476e',
-        shallowColor: '#2590ad',
-        landColor: '#7f705c',
-        highlandColor: '#c9b18a',
-        polarColor: '#d8e8f0',
-        shadowTint: '#031020',
-        // Multi-layer atmosphere visually consistent with Aurelia Orbit's cerulean-teal & ivory-gold scheme
+        // Neptune blues with a few warm peach bands echoing the ivory-gold star
+        bands: {
+          deep: '#3a63c4',
+          light: '#8cc2f4',
+          accent: '#efc2a8',
+          accentAmount: 0.5
+        },
+        // Dark anticyclone, placed (in the planet's tilted frame) on the sunlit face seen
+        // from spawn; size = oval half-extent (east, north) on the unit sphere
+        storm: {
+          color: '#2a4aa6',
+          dir: [-0.99, -0.114, -0.08],
+          size: [0.14, 0.075]
+        },
+        shadowTint: '#0b0c38',
         atmosphere: {
-          rayleighInner: '#68e2f5',
-          rayleighOuter: '#1a5ea8',
-          terminatorColor: '#e89b54',
-          cloudColor: '#eef5f7',
-          cloudShadowColor: '#1b4a66',
-          auroraColor: '#6ef5dc',
-          auroraSecondary: '#f0cf82',
-          shellScale: 1.064,
-          cloudScale: 1.005,
-          density: 0.92,
-          auroraStrength: 0.85,
-          stormIntensity: 1.08
+          rayleighInner: '#8cc6ff',
+          rayleighOuter: '#2c48c8',
+          terminatorColor: '#8a6cff',
+          cloudColor: '#f4f8ff',
+          cloudShadowColor: '#2a3c94',
+          auroraColor: '#7ad8ff',
+          auroraSecondary: '#b9a2ff',
+          // Haze to ~690 km, cirrus deck ~75 km above the band layer
+          shellScale: 1.028,
+          cloudScale: 1.003,
+          density: 1.0,
+          auroraStrength: 0.2,
+          stormIntensity: 1.0
         },
         hasRings: false
       },
       {
         id: 'aurelia-moon',
+        seed: 574,
         name: 'Vespera',
         type: 'moon',
         shaderStyle: 'classic',
-        position: [480, 960, -2550],
-        radius: 82,
-        parallax: 0.92,
-        collidable: false,
-        rotationSpeed: -0.011,
+        // Large moon ~1.2× Luna, a bit over half the Earth–Moon distance away
+        direction: [480, 960, -2550],
+        distance: km(210000),
+        radius: km(2100),
+        collidable: true,
+        rotationSpeed: -0.001,
         baseColor: '#a8c0cc',
         secondaryColor: '#3c5a6b',
         shadowTint: '#061524',
         atmoColor: '#8ae0f2',
         hasRings: false
+      },
+      {
+        id: 'aurelia-giant',
+        seed: 911,
+        name: 'Thalassa',
+        type: 'planet',
+        shaderStyle: 'classic',
+        // Saturn-sized ringed giant on an outer orbit — a point of light until you mini-warp out
+        direction: [0.55, 0.15, 0.82],
+        distance: au(0.62),
+        radius: km(58000),
+        collidable: true,
+        rotationSpeed: 0.0006,
+        baseColor: '#c9b48a',
+        secondaryColor: '#7a6a52',
+        shadowTint: '#061524',
+        atmoColor: '#e8d6a8',
+        hasRings: true,
+        ringColor: '#d8c8a0'
       }
     ],
     layout: {
@@ -179,7 +219,8 @@ export const MAPS = [
       sunHaloScale: 1.0,
       sunGlowPower: 6.0,
       sunStarburst: 0.0,
-      eclipsed: false
+      eclipsed: false,
+      sunDistanceAu: 5.2
     },
     lights: {
       sunColor: 0xffe4a8,
@@ -198,12 +239,15 @@ export const MAPS = [
     celestials: [
       {
         id: 'ochre-hero',
+        seed: 1785,
         type: 'planet',
         shaderStyle: 'classic',
-        position: [460, 190, -820],
-        radius: 255,
-        parallax: 0.93,
-        rotationSpeed: 0.008,
+        // Jupiter-class giant ~263,000 km out
+        direction: [460, 190, -820],
+        distance: km(263000),
+        radius: km(70000),
+        collidable: true,
+        rotationSpeed: 0.0006,
         baseColor: '#d9b92b',
         secondaryColor: '#916e19',
         shadowTint: '#0d363e',
@@ -212,12 +256,15 @@ export const MAPS = [
       },
       {
         id: 'ochre-moon',
+        seed: 448,
         type: 'moon',
         shaderStyle: 'classic',
-        position: [-420, 260, -680],
-        radius: 64,
-        parallax: 0.91,
-        rotationSpeed: -0.014,
+        // Io-sized moon ~23,700 km out
+        direction: [-420, 260, -680],
+        distance: km(23700),
+        radius: km(1800),
+        collidable: true,
+        rotationSpeed: -0.001,
         baseColor: '#d67e3a',
         secondaryColor: '#7a3118',
         shadowTint: '#0d363e',
@@ -297,7 +344,8 @@ export const MAPS = [
       sunHaloScale: 1.0,
       sunGlowPower: 6.0,
       sunStarburst: 0.0,
-      eclipsed: true
+      eclipsed: true,
+      sunDistanceAu: 0.4
     },
     lights: {
       sunColor: 0xffc878,
@@ -316,12 +364,15 @@ export const MAPS = [
     celestials: [
       {
         id: 'forge-hero',
+        seed: 1505,
         type: 'planet',
         shaderStyle: 'classic',
-        position: [-390, 220, -760],
-        radius: 215,
-        parallax: 0.93,
-        rotationSpeed: 0.008,
+        // Ringed Saturn-class giant ~238,000 km out
+        direction: [-390, 220, -760],
+        distance: km(238000),
+        radius: km(58000),
+        collidable: true,
+        rotationSpeed: 0.0006,
         baseColor: '#d64c24',
         secondaryColor: '#7d1e12',
         shadowTint: '#1f0b12',
@@ -331,12 +382,14 @@ export const MAPS = [
       },
       {
         id: 'forge-moon',
+        seed: 336,
         type: 'moon',
         shaderStyle: 'classic',
-        position: [210, 120, -690],
-        radius: 48,
-        parallax: 0.91,
-        rotationSpeed: -0.014,
+        direction: [210, 120, -690],
+        distance: km(22800),
+        radius: km(1500),
+        collidable: true,
+        rotationSpeed: -0.001,
         baseColor: '#e89638',
         secondaryColor: '#8c3d16',
         shadowTint: '#1f0b12',
@@ -418,7 +471,8 @@ export const MAPS = [
       sunHaloScale: 1.0,
       sunGlowPower: 6.0,
       sunStarburst: 0.0,
-      eclipsed: false
+      eclipsed: false,
+      sunDistanceAu: 9.5
     },
     lights: {
       sunColor: 0xf7f2a8,
@@ -437,12 +491,15 @@ export const MAPS = [
     celestials: [
       {
         id: 'viridian-hero',
+        seed: 1855,
         type: 'planet',
         shaderStyle: 'classic',
-        position: [-460, 175, -840],
-        radius: 265,
-        parallax: 0.93,
-        rotationSpeed: 0.008,
+        // Ringed emerald giant ~220,000 km out
+        direction: [-460, 175, -840],
+        distance: km(220000),
+        radius: km(60000),
+        collidable: true,
+        rotationSpeed: 0.0006,
         baseColor: '#3f9982',
         secondaryColor: '#174f4c',
         shadowTint: '#061c24',
@@ -452,12 +509,14 @@ export const MAPS = [
       },
       {
         id: 'viridian-moon',
+        seed: 518,
         type: 'moon',
         shaderStyle: 'classic',
-        position: [420, 250, -660],
-        radius: 74,
-        parallax: 0.91,
-        rotationSpeed: -0.014,
+        direction: [420, 250, -660],
+        distance: km(22200),
+        radius: km(2000),
+        collidable: true,
+        rotationSpeed: -0.001,
         baseColor: '#dfd46e',
         secondaryColor: '#7a752c',
         shadowTint: '#061c24',

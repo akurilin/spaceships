@@ -27,8 +27,20 @@ function mulberry32(seed) {
  *            ── ──   ── ── ──
  */
 export class StreakTunnel {
-  constructor(parent, { count = 128, seed = 7717 } = {}) {
+  constructor(
+    parent,
+    {
+      count = 128,
+      seed = 7717,
+      innerRadius = STREAK_INNER_RADIUS,
+      radialSpread = STREAK_RADIAL_SPREAD,
+      zSpan = STREAK_Z_SPAN,
+      zWrapOffset = STREAK_Z_WRAP_OFFSET
+    } = {}
+  ) {
     this.count = count;
+    this.zSpan = zSpan;
+    this.zWrapOffset = zWrapOffset;
     this._dummy = new THREE.Object3D();
 
     const geo = new THREE.PlaneGeometry(0.16, 1.0);
@@ -83,11 +95,11 @@ export class StreakTunnel {
     this.streaks = [];
     for (let i = 0; i < count; i++) {
       const angle = rng() * Math.PI * 2;
-      const radius = STREAK_INNER_RADIUS + Math.pow(rng(), 0.75) * STREAK_RADIAL_SPREAD;
+      const radius = innerRadius + Math.pow(rng(), 0.75) * radialSpread;
       this.streaks.push({
         angle,
         radius,
-        zBase: (rng() - 0.5) * STREAK_Z_SPAN - 24,
+        zBase: (rng() - 0.5) * zSpan - 24,
         speedMult: 0.75 + rng() * 0.75,
         lenMult: 0.65 + rng() * 0.95,
         widthMult: 0.7 + rng() * 1.1
@@ -97,6 +109,15 @@ export class StreakTunnel {
 
   setEdgeColor(color) {
     this.material.uniforms.uColorEdge.value.copy(color);
+  }
+
+  setCoreColor(color) {
+    this.material.uniforms.uColorCore.value.copy(color);
+  }
+
+  /** Floating-origin rebase support: move with the world so the tunnel stays on the ship. */
+  shift(delta) {
+    this.group.position.add(delta);
   }
 
   /**
@@ -112,12 +133,13 @@ export class StreakTunnel {
     this.group.quaternion.copy(quat);
     this.material.uniforms.uOpacity.value = opacity;
 
-    const span = STREAK_Z_SPAN;
+    const span = this.zSpan;
+    const wrapOffset = this.zWrapOffset;
     for (let i = 0; i < this.count; i++) {
       const s = this.streaks[i];
       // Wrap continuously backward past the camera (+Z in local frame since forward is -Z)
       const rawZ = s.zBase + travel * s.speedMult;
-      const z = ((((rawZ + STREAK_Z_WRAP_OFFSET) % span) + span) % span) - STREAK_Z_WRAP_OFFSET;
+      const z = ((((rawZ + wrapOffset) % span) + span) % span) - wrapOffset;
 
       this._dummy.position.set(Math.cos(s.angle) * s.radius, Math.sin(s.angle) * s.radius, z);
       // Orient plane outward from center axis so every radial streak faces the camera cleanly

@@ -148,6 +148,55 @@ const PLANET_CLOUD_GLSL = /* glsl */ `
   }
 `;
 
+/*
+ * Close-up detail past the baked cubemap's resolution (baked runtime shaders only).
+ *
+ * A 1024² cube face spans 90° of the planet, so on an Earth-sized world one texel ≈ 10 km and
+ * coastlines turn into blurry stair-steps once you're within a few thousand km. These octaves
+ * continue the terrain/cloud noise upward in frequency. Each octave fades in only when its
+ * wavelength covers > ~2-4 px, measured by fp = unit-sphere distance per pixel (fwidth), so:
+ *
+ *   planet far away → every octave sub-pixel → loop exits on the first iteration (free)
+ *   1,000 km up     → ~4 octaves active      → crisp fractal coasts down to ~1.5 km
+ *   floor (127 km)  → all octaves active     → detail down to ~200 m
+ *
+ * DETAIL_OCTAVES is lowered on mobile via a #define.
+ */
+const PLANET_DETAIL_GLSL = /* glsl */ `
+  #ifndef DETAIL_OCTAVES
+  #define DETAIL_OCTAVES 7
+  #endif
+  // Lowest detail frequency in cycles per unit-sphere distance: wavelength ≈ 2.5 texels of a
+  // 1024 face (e.g. ~25 km on Earth), just past what the bake can resolve
+  const float DETAIL_BASE_FREQ = 260.0;
+  const float DETAIL_LACUNARITY = 2.03;
+  const float DETAIL_HEIGHT_AMP = 0.016;
+
+  // Fade weight for an octave of frequency f at pixel footprint fp (1 = fully resolved)
+  float detailOctaveWeight(float fp, float f) {
+    return 1.0 - smoothstep(0.22, 0.5, fp * f);
+  }
+
+  // Signed (≈ ±amp) band-limited fBm continuing a baked field above DETAIL_BASE_FREQ
+  float evalDetailNoise(vec3 p, float fp, float amp, float gain, vec3 seed) {
+    float sum = 0.0;
+    float f = DETAIL_BASE_FREQ;
+    for (int i = 0; i < DETAIL_OCTAVES; i++) {
+      float w = detailOctaveWeight(fp, f);
+      if (w <= 0.0) break;
+      sum += (pNoise(p * f + seed + float(i) * 17.31) - 0.5) * 2.0 * amp * w;
+      f *= DETAIL_LACUNARITY;
+      amp *= gain;
+    }
+    return sum;
+  }
+
+  // 0 while one baked texel is under ~1 px (bake is enough), 1 once it spans ~3 px
+  float detailBlend(float fp, float cubeTexel) {
+    return smoothstep(cubeTexel, cubeTexel * 0.35, fp);
+  }
+`;
+
 // Shared dynamic planetary surface lighting (used identically by baked & live surface shaders)
 const PLANET_SURFACE_LIGHTING_GLSL = /* glsl */ `
   vec3 shadePlanetSurface(
@@ -243,7 +292,9 @@ const SURFACE_BAKE_ALBEDO_FRAG = /* glsl */ `
     float isLand;
     float polar;
     vec3 albedo = evalSurfaceAlbedo(p, h, isLand, polar);
-    gl_FragColor = vec4(albedo, isLand);
+    // Alpha stores raw terrain height so the runtime can re-derive land/sea & polar caps from
+    // a detail-perturbed height (crisp coastlines up close)
+    gl_FragColor = vec4(albedo, h);
   }
 `;
 
@@ -297,7 +348,12 @@ const SURFACE_BAKED_RUNTIME_FRAG = /* glsl */ `
   uniform vec3 uRayleighOuter;
   uniform vec3 uTerminatorColor;
   uniform float uAtmoDensity;
+  uniform float uCubeTexel; // unit-sphere size of one baked texel, e.g. (π/2)/1024
+  uniform float uDetailRelief; // world units of bump height per unit of terrain height
 
+  ${NOISE_GLSL}
+  ${PLANET_TERRAIN_GLSL}
+  ${PLANET_DETAIL_GLSL}
   ${PLANET_SURFACE_LIGHTING_GLSL}
 
   void main() {
@@ -308,12 +364,49 @@ const SURFACE_BAKED_RUNTIME_FRAG = /* glsl */ `
 
     vec4 surfA = textureCube(uSurfaceAlbedoCube, p);
     vec4 surfN = textureCube(uSurfaceNormalCube, p);
+    float hBaked = surfA.a;
+
+    // Close-up: perturb the baked height with detail octaves, then rebuild albedo from it
+    float fp = length(fwidth(p));
+    float detailMix = detailBlend(fp, uCubeTexel);
+    float hDetail = 0.0;
+    if (detailMix > 0.001) {
+      // Small amplitude vs. the ~0.024-wide sea-level band: roughens existing coastlines
+      // into fractal edges without sprinkling new islands across the shallow shelves
+      hDetail = evalDetailNoise(p, fp, DETAIL_HEIGHT_AMP, 0.55, uSeedOffset) * detailMix;
+    }
+    float h = hBaked + hDetail;
+
+    float isLand;
+    float polar;
     vec3 albedo = surfA.rgb;
-    float isLand = surfA.a;
-    float polar = smoothstep(0.75, 0.91, abs(p.y));
+    if (detailMix > 0.001) {
+      vec3 liveAlbedo = evalSurfaceAlbedo(p, h, isLand, polar);
+      // Fine rocky light/dark mottling on land so close terrain never reads as flat paint
+      liveAlbedo *= 1.0 + hDetail * 6.0 * isLand;
+      albedo = mix(albedo, liveAlbedo, detailMix);
+    } else {
+      isLand = smoothstep(0.525 - 0.009, 0.525 + 0.015, h);
+      polar = smoothstep(0.75, 0.91, abs(p.y) + (h - 0.5) * 0.2);
+    }
 
     vec3 localLitN = normalize(surfN.rgb * 2.0 - 1.0);
     vec3 litNormal = normalize(uSurfaceRot * localLitN);
+
+    // Derivative bump mapping (Mikkelsen 2010) from the detail height: relief light & shadow
+    // on land at every zoom level without any extra texture memory
+    vec3 dpdx = dFdx(vWorldPos);
+    vec3 dpdy = dFdy(vWorldPos);
+    float bump = hDetail * uDetailRelief * isLand * (1.0 - polar * 0.6);
+    float dhx = dFdx(bump);
+    float dhy = dFdy(bump);
+    vec3 r1 = cross(dpdy, litNormal);
+    vec3 r2 = cross(litNormal, dpdx);
+    float det = dot(dpdx, r1);
+    if (abs(det) > 1e-12) {
+      vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+      litNormal = normalize(abs(det) * litNormal - grad);
+    }
 
     // Sample cast cloud shadows directly from the baked cloud deck rotated into lockstep
     float ca = cos(uCloudDeltaYaw);
@@ -391,7 +484,11 @@ const CLOUD_BAKED_RUNTIME_FRAG = /* glsl */ `
   uniform vec3 uCloudShadowColor;
   uniform vec3 uRayleighInner;
   uniform vec3 uTerminatorColor;
+  uniform vec3 uSeedOffset;
+  uniform float uCubeTexel;
 
+  ${NOISE_GLSL}
+  ${PLANET_DETAIL_GLSL}
   ${PLANET_CLOUD_LIGHTING_GLSL}
 
   void main() {
@@ -401,10 +498,20 @@ const CLOUD_BAKED_RUNTIME_FRAG = /* glsl */ `
     vec3 p = normalize(vLocalDir);
 
     float d = textureCube(uCloudCube, p).r;
-    if (d < 0.015) discard;
-
     // Sample slightly sunward in local cloud space for crisp 3D volumetric cloud-top relief
     float dSun = textureCube(uCloudCube, normalize(p + uLocalSunDir * 0.008)).r;
+
+    // Close-up: break the blurry baked fronts into wispy fractal edges. Detail is strongest
+    // where density is mid-range (edges); solid decks & clear sky stay mostly untouched.
+    float fp = length(fwidth(p));
+    float detailMix = detailBlend(fp, uCubeTexel);
+    if (detailMix > 0.001 && d > 0.002) {
+      float edge = 4.0 * d * (1.0 - d);
+      float wisps = evalDetailNoise(p, fp, 0.5, 0.55, uSeedOffset * 1.7) * detailMix;
+      d = clamp(d + wisps * (0.25 + 0.75 * edge), 0.0, 1.0);
+      dSun = clamp(dSun + wisps * 0.35, 0.0, 1.0);
+    }
+    if (d < 0.015) discard;
     gl_FragColor = shadePlanetCloud(n, v, l, d, dSun);
   }
 `;
@@ -441,6 +548,212 @@ const CLOUD_LIVE_FRAG = /* glsl */ `
   }
 `;
 
+/*
+ * Banded gas / ice giant surface (shaderStyle 'colossal-atmo' + surfaceStyle 'gas').
+ *
+ *   latitude ──► turbulence-warped latitude ──► stacked band frequencies ──► palette
+ *                 (pFbm warp so bands waver)     (broad + fine streaks)      deep / light / accent
+ *   + optional dark anticyclone storm (oval in its local east/north frame)
+ *   + white cirrus streaks on the cloud deck, stretched along longitude
+ *
+ * Every field is smooth at the scale of a baked texel, so the 1024² bake stays clean even up
+ * close; PLANET_DETAIL_GLSL adds fine streaky turbulence on approach.
+ */
+const GAS_FIELD_GLSL = /* glsl */ `
+  uniform vec3 uSeedOffset;
+  uniform vec3 uBandDeep;
+  uniform vec3 uBandLight;
+  uniform vec3 uBandAccent;
+  uniform float uAccentAmount;
+  uniform vec3 uStormColor;
+  uniform vec3 uStormDir;
+  uniform vec2 uStormSize; // oval half-extent (east, north) on the unit sphere
+
+  // Storm oval coordinate: 0 at the eye, 1 at the rim, >1 outside
+  float stormRadius(vec3 p) {
+    vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), uStormDir));
+    vec3 north = cross(uStormDir, east);
+    vec3 d = p - uStormDir;
+    return length(vec2(dot(d, east) / uStormSize.x, dot(d, north) / uStormSize.y)) + step(dot(p, uStormDir), 0.0) * 9.0;
+  }
+
+  vec3 evalGasAlbedo(vec3 p) {
+    vec3 q = p * 2.6 + uSeedOffset;
+    float w1 = pFbm4(q * 1.2);
+    float w2 = pFbm4(q * 3.1 + vec3(w1 * 1.6, -w1, w1 * 0.7));
+    // Latitude wavers with turbulence so bands never look ruler-straight
+    float lat = p.y + (w1 - 0.5) * 0.07 + (w2 - 0.5) * 0.03;
+
+    float broad = 0.5 + 0.5 * sin(lat * 7.0 + 0.6);
+    float mid = 0.5 + 0.5 * sin(lat * 19.0 + w1 * 2.2);
+    float fine = 0.5 + 0.5 * sin(lat * 53.0 + w2 * 4.0);
+    // Long thin streaks along longitude (noise stretched ×10 in latitude)
+    float streak = pNoise(vec3(p.x * 5.0, lat * 60.0, p.z * 5.0) + uSeedOffset);
+
+    // Soft, mostly broad banding (the references are smooth, not turbulent)
+    float tone = broad * 0.62 + mid * 0.22 + fine * 0.09 + streak * 0.07;
+    vec3 col = mix(uBandDeep, uBandLight, smoothstep(0.1, 0.95, tone));
+
+    // Warm accent bands confined to a few latitudes, broken up by the fine streaks
+    float accentBand = smoothstep(0.62, 0.95, 0.5 + 0.5 * sin(lat * 11.0 + 2.1 + w1 * 1.5));
+    col = mix(col, uBandAccent, accentBand * (0.55 + 0.45 * fine) * uAccentAmount);
+
+    // Deeper, richer colour toward the poles
+    col = mix(col, uBandDeep * 0.8, smoothstep(0.55, 0.97, abs(p.y)) * 0.55);
+
+    // Dark anticyclone storm
+    float r = stormRadius(p);
+    float eye = 1.0 - smoothstep(0.35, 1.0, r);
+    col = mix(col, uStormColor, eye * 0.55);
+    return col;
+  }
+
+  // High white cirrus density for the cloud deck (0..1)
+  float evalGasCirrus(vec3 p) {
+    vec3 q = p + uSeedOffset * 0.31;
+    float lat = p.y + (pFbm4(q * 3.0) - 0.5) * 0.05;
+    // Streaks: noise squashed hard in latitude → long, thin longitudinal wisps
+    float n1 = pFbm4(vec3(q.x * 6.0, lat * 90.0, q.z * 6.0));
+    float n2 = pNoise(vec3(q.x * 14.0, lat * 160.0, q.z * 14.0));
+    float streaks = smoothstep(0.62, 0.86, n1 * 0.8 + n2 * 0.3);
+    // Only a few latitude belts carry cirrus
+    float belts = smoothstep(0.55, 0.9, 0.5 + 0.5 * sin(lat * 9.0 + 1.3));
+    // Bright companion clouds hugging the storm rim
+    float r = stormRadius(p);
+    float rim = smoothstep(0.75, 1.0, r) * (1.0 - smoothstep(1.0, 1.7, r));
+    float companion = rim * smoothstep(0.55, 0.9, n1 + n2 * 0.4) * 0.7;
+    return clamp(streaks * belts * 0.6 + companion, 0.0, 1.0);
+  }
+`;
+
+// Soft gas-giant lighting: wrapped diffuse, limb darkening, violet-tinted terminator, no glint
+const GAS_LIGHTING_GLSL = /* glsl */ `
+  vec3 shadeGasGiant(vec3 n, vec3 v, vec3 l, vec3 albedo, float cloudDens) {
+    float ndl = dot(n, l);
+    float diffuse = smoothstep(-0.28, 0.95, ndl);
+    float ndv = max(dot(n, v), 0.0);
+    float limbDark = mix(0.5, 1.0, pow(ndv, 0.4));
+    float cloudShadow = 1.0 - cloudDens * 0.25 * smoothstep(-0.1, 0.4, ndl);
+
+    vec3 col = albedo * (0.03 + 1.2 * diffuse) * limbDark * cloudShadow;
+    col += uShadowTint * 0.35 * (1.0 - diffuse);
+
+    // Terminator glow & hazy atmospheric rim
+    float terminatorBand = exp(-pow((ndl + 0.02) * 4.0, 2.0));
+    col += uTerminatorColor * terminatorBand * 0.22 * uAtmoDensity;
+    float rim = pow(max(1.0 - ndv, 0.0001), 3.2);
+    vec3 rimCol = mix(uRayleighOuter, uRayleighInner, diffuse);
+    col = mix(col, rimCol * (0.25 + 0.9 * diffuse), clamp(rim * 0.7 * uAtmoDensity, 0.0, 0.85));
+    return col;
+  }
+`;
+
+const GAS_BAKE_ALBEDO_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  ${CUBE_FACE_DIR_GLSL}
+  ${NOISE_GLSL}
+  ${GAS_FIELD_GLSL}
+  void main() {
+    gl_FragColor = vec4(evalGasAlbedo(cubeFaceDir(vUv, uFace)), 1.0);
+  }
+`;
+
+const GAS_CLOUD_BAKE_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  ${CUBE_FACE_DIR_GLSL}
+  ${NOISE_GLSL}
+  ${GAS_FIELD_GLSL}
+  void main() {
+    float d = evalGasCirrus(cubeFaceDir(vUv, uFace));
+    gl_FragColor = vec4(d, d, d, 1.0);
+  }
+`;
+
+const GAS_SURFACE_UNIFORMS_GLSL = /* glsl */ `
+  varying vec3 vLocalDir;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  uniform vec3 uSunDir;
+  uniform vec3 uShadowTint;
+  uniform vec3 uRayleighInner;
+  uniform vec3 uRayleighOuter;
+  uniform vec3 uTerminatorColor;
+  uniform float uAtmoDensity;
+  uniform float uCloudDeltaYaw;
+`;
+
+const GAS_SURFACE_BAKED_FRAG = /* glsl */ `
+  precision highp float;
+  ${GAS_SURFACE_UNIFORMS_GLSL}
+  uniform samplerCube uSurfaceAlbedoCube;
+  uniform samplerCube uCloudCube;
+  uniform float uCubeTexel;
+  uniform vec3 uSeedOffset;
+  ${NOISE_GLSL}
+  ${PLANET_DETAIL_GLSL}
+  ${GAS_LIGHTING_GLSL}
+
+  void main() {
+    vec3 n = normalize(vWorldNormal);
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 l = normalize(uSunDir);
+    vec3 p = normalize(vLocalDir);
+    vec3 albedo = textureCube(uSurfaceAlbedoCube, p).rgb;
+
+    // Close-up: fine streaky turbulence (noise stretched ×6 in latitude) so the bands keep
+    // resolving into thinner wisps as you descend
+    float fp = length(fwidth(p));
+    float detailMix = detailBlend(fp, uCubeTexel);
+    if (detailMix > 0.001) {
+      vec3 sp = vec3(p.x, p.y * 6.0, p.z);
+      albedo *= 1.0 + evalDetailNoise(sp, fp * 6.0, 0.07, 0.6, uSeedOffset) * detailMix;
+    }
+
+    float ca = cos(uCloudDeltaYaw);
+    float sa = sin(uCloudDeltaYaw);
+    float cloudDens = textureCube(uCloudCube, vec3(p.x * ca + p.z * sa, p.y, -p.x * sa + p.z * ca)).r;
+    gl_FragColor = vec4(shadeGasGiant(n, v, l, albedo, cloudDens), 1.0);
+  }
+`;
+
+const GAS_SURFACE_LIVE_FRAG = /* glsl */ `
+  precision highp float;
+  ${GAS_SURFACE_UNIFORMS_GLSL}
+  ${NOISE_GLSL}
+  ${GAS_FIELD_GLSL}
+  ${GAS_LIGHTING_GLSL}
+  void main() {
+    vec3 n = normalize(vWorldNormal);
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 p = normalize(vLocalDir);
+    gl_FragColor = vec4(shadeGasGiant(n, v, normalize(uSunDir), evalGasAlbedo(p), 0.0), 1.0);
+  }
+`;
+
+const GAS_CLOUD_LIVE_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec3 vLocalDir;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  uniform vec3 uSunDir;
+  uniform vec3 uCloudColor;
+  uniform vec3 uCloudShadowColor;
+  uniform vec3 uRayleighInner;
+  uniform vec3 uTerminatorColor;
+  ${NOISE_GLSL}
+  ${GAS_FIELD_GLSL}
+  ${PLANET_CLOUD_LIGHTING_GLSL}
+  void main() {
+    vec3 p = normalize(vLocalDir);
+    float d = evalGasCirrus(p);
+    if (d < 0.015) discard;
+    vec3 n = normalize(vWorldNormal);
+    gl_FragColor = shadePlanetCloud(n, normalize(cameraPosition - vWorldPos), normalize(uSunDir), d, d);
+  }
+`;
+
 const PLANET_SPHERE_VERT = /* glsl */ `
   varying vec3 vLocalDir;
   varying vec3 vWorldNormal;
@@ -457,6 +770,76 @@ const PLANET_SPHERE_VERT = /* glsl */ `
 const _tmpQuat = new THREE.Quaternion();
 const _tmpMat4 = new THREE.Matrix4();
 
+/*
+ * Distance LOD for real-scale bodies. environment.js picks a tier from the body's on-screen
+ * radius in pixels and calls setLod / setTextureDetail:
+ *
+ *   'point' → every mesh hidden; environment draws a 1-vertex impostor dot instead
+ *   'low'   → every layer swaps to a coarse sphere (LOW_LOD_SEGMENTS)
+ *   'full'  → the authored high-poly spheres
+ *
+ * Textures: cubemaps first bake at LOW_DETAIL_CUBE_SIZE (e.g. a 0.6 AU giant that is a dot on
+ * screen costs 6×128² texels) and re-bake once at full size the first time the body gets big.
+ */
+export const PLANET_LOD = Object.freeze({ POINT: 'point', LOW: 'low', FULL: 'full' });
+export const TEXTURE_DETAIL = Object.freeze({ LOW: 'low', HIGH: 'high' });
+const LOW_DETAIL_CUBE_SIZE = 128;
+const LOW_LOD_SEGMENTS = [32, 24];
+// Push opaque planet surfaces back a few depth steps so their own cloud deck always wins the
+// depth test, even from a million km away where both quantize to the same depth value.
+const SURFACE_POLYGON_OFFSET_UNITS = 4;
+// Close-up detail octave budget (see PLANET_DETAIL_GLSL)
+const DESKTOP_DETAIL_OCTAVES = 7;
+const MOBILE_DETAIL_OCTAVES = 4;
+// Bump height per unit of terrain height as a fraction of radius, e.g. Earth → ~6,000 u
+// (60 km)... ×2.5 to compensate the small DETAIL_HEIGHT_AMP, so a ±0.016 octave reads as
+// ~2.4 km of relief
+const DETAIL_RELIEF_PER_RADIUS = 0.024;
+
+/** Unit-sphere arc covered by one texel of a cube face of `size` (a face spans π/2). */
+function cubeTexelSize(size) {
+  return (Math.PI * 0.5) / size;
+}
+
+/** Registers a mesh for LOD swapping; the coarse sphere is built lazily on first use. */
+function makeLodSwitcher(group) {
+  const entries = [];
+  let tier = PLANET_LOD.FULL;
+  return {
+    add(mesh) {
+      entries.push({ mesh, hiGeo: mesh.geometry, loGeo: null });
+    },
+    get tier() {
+      return tier;
+    },
+    set(nextTier) {
+      if (nextTier === tier) return;
+      tier = nextTier;
+      group.visible = tier !== PLANET_LOD.POINT;
+      for (const e of entries) {
+        if (tier === PLANET_LOD.LOW) {
+          if (!e.loGeo) {
+            const { radius } = e.hiGeo.parameters;
+            e.loGeo = new THREE.SphereGeometry(radius, LOW_LOD_SEGMENTS[0], LOW_LOD_SEGMENTS[1]);
+          }
+          e.mesh.geometry = e.loGeo;
+        } else {
+          e.mesh.geometry = e.hiGeo;
+        }
+      }
+    },
+    dispose() {
+      for (const e of entries) e.loGeo?.dispose();
+    }
+  };
+}
+
+function applySurfacePolygonOffset(mat) {
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = 1;
+  mat.polygonOffsetUnits = SURFACE_POLYGON_OFFSET_UNITS;
+}
+
 /**
  * Builds a colossal, close-orbit procedural planet with:
  *  1. High-resolution 3D-noise planetary surface (zero UV seams, oceanic specular glint,
@@ -470,7 +853,11 @@ const _tmpMat4 = new THREE.Matrix4();
  * eliminating ~99 per-pixel 3D noise evaluations per frame while preserving full dynamic
  * lighting, rotation, axial tilt, and live iteration on the source GLSL shaders.
  */
-function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = false, bake = true } = {}) {
+function createColossalAtmoPlanet(
+  cfg,
+  sunDirVec,
+  { renderer = null, isMobile = false, bake = true, textureDetail = TEXTURE_DETAIL.HIGH } = {}
+) {
   const group = new THREE.Group();
   const radius = cfg.radius;
   const atmo = cfg.atmosphere || {};
@@ -483,7 +870,10 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     ((cfg.seed || 42) * 0.89) % 17
   );
   const useBaked = Boolean(bake && renderer);
-  const cubeSize = isMobile ? 512 : 1024;
+  const isGas = cfg.surfaceStyle === 'gas';
+  const fullCubeSize = isMobile ? 512 : 1024;
+  let detail = textureDetail;
+  const cubeSize = () => (detail === TEXTURE_DETAIL.HIGH ? fullCubeSize : LOW_DETAIL_CUBE_SIZE);
 
   // Inner spinning pivot so axial tilt applies cleanly to surface & clouds
   const tiltPivot = new THREE.Group();
@@ -513,7 +903,17 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     uRayleighOuter: { value: new THREE.Color(atmo.rayleighOuter || '#1c63a6') },
     uTerminatorColor: { value: new THREE.Color(atmo.terminatorColor || '#e8823c') },
     uCloudShadowColor: { value: new THREE.Color(atmo.cloudShadowColor || '#133147') },
-    uAtmoDensity: { value: atmo.density ?? 1.15 }
+    uAtmoDensity: { value: atmo.density ?? 1.15 },
+    uCubeTexel: { value: cubeTexelSize(cubeSize()) },
+    uDetailRelief: { value: radius * DETAIL_RELIEF_PER_RADIUS },
+    // Gas-giant band palette & storm (unused by rocky 'terrain' surfaces)
+    uBandDeep: { value: new THREE.Color(cfg.bands?.deep || '#24479e') },
+    uBandLight: { value: new THREE.Color(cfg.bands?.light || '#6aa6ea') },
+    uBandAccent: { value: new THREE.Color(cfg.bands?.accent || '#d8a68e') },
+    uAccentAmount: { value: cfg.bands?.accentAmount ?? 0.5 },
+    uStormColor: { value: new THREE.Color(cfg.storm?.color || '#1a2f7a') },
+    uStormDir: { value: new THREE.Vector3(...(cfg.storm?.dir || [0, -0.3, 1])).normalize() },
+    uStormSize: { value: new THREE.Vector2(...(cfg.storm?.size || [0, 0])) }
   };
 
   // ---------- 2. Swirling Cyclonic Cloud Deck ----------
@@ -528,7 +928,16 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     uCloudShadowColor: { value: new THREE.Color(atmo.cloudShadowColor || '#133147') },
     uRayleighInner: { value: new THREE.Color(atmo.rayleighInner || '#5ce0f5') },
     uTerminatorColor: { value: new THREE.Color(atmo.terminatorColor || '#e8823c') },
-    uStormIntensity: { value: atmo.stormIntensity ?? 1.0 }
+    uStormIntensity: { value: atmo.stormIntensity ?? 1.0 },
+    uCubeTexel: { value: cubeTexelSize(cubeSize()) },
+    // Shared with the surface so the gas cirrus bake/live shaders see the same storm & palette
+    uBandDeep: surfaceUniforms.uBandDeep,
+    uBandLight: surfaceUniforms.uBandLight,
+    uBandAccent: surfaceUniforms.uBandAccent,
+    uAccentAmount: surfaceUniforms.uAccentAmount,
+    uStormColor: surfaceUniforms.uStormColor,
+    uStormDir: surfaceUniforms.uStormDir,
+    uStormSize: surfaceUniforms.uStormSize
   };
 
   let albedoCubeRT = null;
@@ -537,6 +946,42 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
 
   const bakePlanetCubemaps = () => {
     if (!useBaked) return;
+
+    if (isGas) {
+      // Gas giants need no relief-normal cube: albedo bands + cirrus deck only
+      const gasUniforms = {
+        uSeedOffset: surfaceUniforms.uSeedOffset,
+        uBandDeep: surfaceUniforms.uBandDeep,
+        uBandLight: surfaceUniforms.uBandLight,
+        uBandAccent: surfaceUniforms.uBandAccent,
+        uAccentAmount: surfaceUniforms.uAccentAmount,
+        uStormColor: surfaceUniforms.uStormColor,
+        uStormDir: surfaceUniforms.uStormDir,
+        uStormSize: surfaceUniforms.uStormSize
+      };
+      albedoCubeRT = bakeShaderToCubeRenderTarget(renderer, {
+        size: cubeSize(),
+        type: THREE.UnsignedByteType,
+        generateMipmaps: true,
+        fragmentShader: GAS_BAKE_ALBEDO_FRAG,
+        uniforms: gasUniforms,
+        existingTarget: albedoCubeRT
+      });
+      cloudCubeRT = bakeShaderToCubeRenderTarget(renderer, {
+        size: cubeSize(),
+        type: THREE.UnsignedByteType,
+        generateMipmaps: true,
+        fragmentShader: GAS_CLOUD_BAKE_FRAG,
+        uniforms: gasUniforms,
+        existingTarget: cloudCubeRT
+      });
+      surfaceUniforms.uSurfaceAlbedoCube.value = albedoCubeRT.texture;
+      surfaceUniforms.uCloudCube.value = cloudCubeRT.texture;
+      cloudUniforms.uCloudCube.value = cloudCubeRT.texture;
+      surfaceUniforms.uCubeTexel.value = cubeTexelSize(cubeSize());
+      cloudUniforms.uCubeTexel.value = cubeTexelSize(cubeSize());
+      return;
+    }
 
     const terrainUniforms = {
       uSeedOffset: surfaceUniforms.uSeedOffset,
@@ -548,7 +993,7 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     };
 
     albedoCubeRT = bakeShaderToCubeRenderTarget(renderer, {
-      size: cubeSize,
+      size: cubeSize(),
       type: THREE.UnsignedByteType,
       generateMipmaps: true,
       fragmentShader: SURFACE_BAKE_ALBEDO_FRAG,
@@ -557,7 +1002,7 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     });
 
     normalCubeRT = bakeShaderToCubeRenderTarget(renderer, {
-      size: cubeSize,
+      size: cubeSize(),
       type: THREE.UnsignedByteType,
       generateMipmaps: true,
       fragmentShader: SURFACE_BAKE_NORMAL_FRAG,
@@ -566,7 +1011,7 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     });
 
     cloudCubeRT = bakeShaderToCubeRenderTarget(renderer, {
-      size: cubeSize,
+      size: cubeSize(),
       type: THREE.UnsignedByteType,
       generateMipmaps: true,
       fragmentShader: CLOUD_BAKE_FRAG,
@@ -581,24 +1026,37 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     surfaceUniforms.uSurfaceNormalCube.value = normalCubeRT.texture;
     surfaceUniforms.uCloudCube.value = cloudCubeRT.texture;
     cloudUniforms.uCloudCube.value = cloudCubeRT.texture;
+    // Detail fade-in tracks the current bake resolution (low-res bakes get detail sooner)
+    surfaceUniforms.uCubeTexel.value = cubeTexelSize(cubeSize());
+    cloudUniforms.uCubeTexel.value = cubeTexelSize(cubeSize());
   };
 
   bakePlanetCubemaps();
 
+  const detailDefines = { DETAIL_OCTAVES: isMobile ? MOBILE_DETAIL_OCTAVES : DESKTOP_DETAIL_OCTAVES };
   const surfaceMat = new THREE.ShaderMaterial({
     uniforms: surfaceUniforms,
+    defines: detailDefines,
     vertexShader: PLANET_SPHERE_VERT,
-    fragmentShader: useBaked ? SURFACE_BAKED_RUNTIME_FRAG : SURFACE_LIVE_FRAG,
+    fragmentShader: isGas
+      ? useBaked
+        ? GAS_SURFACE_BAKED_FRAG
+        : GAS_SURFACE_LIVE_FRAG
+      : useBaked
+        ? SURFACE_BAKED_RUNTIME_FRAG
+        : SURFACE_LIVE_FRAG,
     fog: false
   });
+  applySurfacePolygonOffset(surfaceMat);
 
   const planet = new THREE.Mesh(surfaceGeo, surfaceMat);
   tiltPivot.add(planet);
 
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: cloudUniforms,
+    defines: detailDefines,
     vertexShader: PLANET_SPHERE_VERT,
-    fragmentShader: useBaked ? CLOUD_BAKED_RUNTIME_FRAG : CLOUD_LIVE_FRAG,
+    fragmentShader: useBaked ? CLOUD_BAKED_RUNTIME_FRAG : isGas ? GAS_CLOUD_LIVE_FRAG : CLOUD_LIVE_FRAG,
     transparent: true,
     depthWrite: false,
     fog: false
@@ -624,7 +1082,7 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
   const atmoRadius = radius * shellScale;
   const atmoGeo = new THREE.SphereGeometry(atmoRadius, 128, 96);
   const atmoUniforms = {
-    uPlanetCenter: { value: new THREE.Vector3(...cfg.position) },
+    uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
     uPlanetRadius: { value: radius },
     uAtmoRadius: { value: atmoRadius },
     uSunDir: { value: sunDirNorm.clone() },
@@ -780,7 +1238,7 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
       uniforms: {
         uColor: { value: new THREE.Color(cfg.ringColor || '#d8c298') },
         uSunDir: { value: sunDirNorm.clone() },
-        uPlanetCenter: { value: new THREE.Vector3(...cfg.position) },
+        uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
         uPlanetRadius: { value: radius }
       },
       vertexShader: /* glsl */ `
@@ -824,6 +1282,11 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     tiltPivot.add(rings);
   }
 
+  const lod = makeLodSwitcher(group);
+  lod.add(planet);
+  lod.add(cloudMesh);
+  lod.add(atmoMesh);
+
   return {
     group,
     planet,
@@ -831,7 +1294,17 @@ function createColossalAtmoPlanet(cfg, sunDirVec, { renderer = null, isMobile = 
     atmoMesh,
     isBaked: useBaked,
     rebake: bakePlanetCubemaps,
+    setLod: (tier) => lod.set(tier),
+    get textureDetail() {
+      return detail;
+    },
+    setTextureDetail(next) {
+      if (next === detail) return;
+      detail = next;
+      bakePlanetCubemaps();
+    },
     dispose() {
+      lod.dispose();
       surfaceUniforms.uSurfaceAlbedoCube.value = null;
       surfaceUniforms.uSurfaceNormalCube.value = null;
       surfaceUniforms.uCloudCube.value = null;
@@ -1140,7 +1613,11 @@ const CLASSIC_LIVE_RUNTIME_FRAG = /* glsl */ `
  * Seamless 3D spherical procedural planet / moon with baked GPU cubemap relief normals
  * (zero UV seams, zero polar pinching) and soft Fresnel atmospheric halo.
  */
-function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false, bake = true } = {}) {
+function createClassicPlanet(
+  cfg,
+  sunDirVec,
+  { renderer = null, isMobile = false, bake = true, textureDetail = TEXTURE_DETAIL.HIGH } = {}
+) {
   const group = new THREE.Group();
   const seed = cfg.seed ?? Math.floor((cfg.radius || 100) * 7);
   const seedOffset = new THREE.Vector3(
@@ -1162,12 +1639,14 @@ function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false
 
   let albedoCubeRT = null;
   let normalCubeRT = null;
-  const bakeSize = isMobile ? 256 : 512;
+  const fullBakeSize = isMobile ? 256 : 512;
+  let detail = textureDetail;
+  const bakeSize = () => (detail === TEXTURE_DETAIL.HIGH ? fullBakeSize : LOW_DETAIL_CUBE_SIZE);
 
   const bakeClassicCubemaps = () => {
     if (!useBaked) return;
     albedoCubeRT = bakeShaderToCubeRenderTarget(renderer, {
-      size: bakeSize,
+      size: bakeSize(),
       type: THREE.UnsignedByteType,
       generateMipmaps: true,
       fragmentShader: CLASSIC_BAKE_ALBEDO_FRAG,
@@ -1175,7 +1654,7 @@ function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false
       existingTarget: albedoCubeRT
     });
     normalCubeRT = bakeShaderToCubeRenderTarget(renderer, {
-      size: bakeSize,
+      size: bakeSize(),
       type: THREE.UnsignedByteType,
       generateMipmaps: true,
       fragmentShader: CLASSIC_BAKE_NORMAL_FRAG,
@@ -1208,6 +1687,7 @@ function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false
     fragmentShader: useBaked ? CLASSIC_BAKED_RUNTIME_FRAG : CLASSIC_LIVE_RUNTIME_FRAG,
     fog: false
   });
+  applySurfacePolygonOffset(mat);
 
   const planet = new THREE.Mesh(geo, mat);
   group.add(planet);
@@ -1262,7 +1742,8 @@ function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false
     side: THREE.BackSide,
     fog: false
   });
-  group.add(new THREE.Mesh(haloGeo, haloMat));
+  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+  group.add(haloMesh);
 
   if (cfg.hasRings) {
     const ringGeo = new THREE.RingGeometry(cfg.radius * 1.32, cfg.radius * 2.08, 96);
@@ -1301,12 +1782,31 @@ function createClassicPlanet(cfg, sunDirVec, { renderer = null, isMobile = false
     group.add(rings);
   }
 
+  const lod = makeLodSwitcher(group);
+  lod.add(planet);
+  lod.add(haloMesh);
+
   return {
     group,
     planet,
     isBaked: useBaked,
     rebake: bakeClassicCubemaps,
+    setLod: (tier) => lod.set(tier),
+    get textureDetail() {
+      return detail;
+    },
+    setTextureDetail(next) {
+      if (next === detail) return;
+      detail = next;
+      bakeClassicCubemaps();
+      // A new size means new render targets — repoint the runtime samplers at them
+      if (useBaked) {
+        surfaceUniforms.uAlbedoCube.value = albedoCubeRT.texture;
+        surfaceUniforms.uNormalCube.value = normalCubeRT.texture;
+      }
+    },
     dispose() {
+      lod.dispose();
       if (useBaked) {
         surfaceUniforms.uAlbedoCube.value = null;
         surfaceUniforms.uNormalCube.value = null;

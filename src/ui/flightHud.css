@@ -114,6 +114,11 @@
   --fhud-active: #f0a45d;
 }
 
+/* Interplanetary cruise: violet-white, matching the hyperspace tunnel VFX */
+.fhud-layer[data-state='hyperwarp'] {
+  --fhud-active: #dccfff;
+}
+
 .fhud-layer[data-state='stopped'] {
   --fhud-active: rgba(232, 240, 248, 0.46);
 }
@@ -266,6 +271,11 @@
   color: #fff7dc;
 }
 
+.fhud-layer[data-state='hyperwarp'] .fhud-speed-num {
+  color: #ece4ff;
+  text-shadow: 0 0 12px rgba(180, 140, 255, 0.65);
+}
+
 .fhud-speed-unit {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -341,6 +351,10 @@
   box-shadow: 0 0 10px rgba(255, 247, 220, 0.7);
 }
 
+.fhud-layer[data-state='hyperwarp'] .fhud-seg-fill {
+  box-shadow: 0 0 12px rgba(180, 140, 255, 0.8);
+}
+
 .fhud-status-line {
   padding-left: 52px;
   font-family: var(--font-mono);
@@ -369,6 +383,11 @@
 
 .fhud-layer[data-state='governor'] .fhud-status-line {
   color: #f0a45d;
+}
+
+.fhud-layer[data-state='hyperwarp'] .fhud-status-line {
+  color: #dccfff;
+  animation: fhud-blink 0.9s ease-in-out infinite alternate;
 }
 
 .fhud-layer[data-state='boost'] .fhud-status-line {

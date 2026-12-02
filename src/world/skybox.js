@@ -9,7 +9,10 @@ const vertexShader = /* glsl */ `
   void main() {
     vWorldDir = normalize(position);
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
+    // Pin depth to the far plane (z = w) so the sky is never clipped by the far pass's
+    // dynamic near plane, which can sit hundreds of km out while orbiting a planet
+    vec4 clip = projectionMatrix * mvPos;
+    gl_Position = clip.xyww;
   }
 `;
 
@@ -297,6 +300,7 @@ export function createNebulaSkybox(sector, { renderer = null, isMobile = false, 
     uniforms,
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: false,
     fog: false
   });
 

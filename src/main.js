@@ -148,9 +148,39 @@ scene.fog = new THREE.FogExp2(currentSector.fogColor, currentSector.fogDensity);
 
 const camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.25, 22000);
 
-// Post-processing pipeline (Bloom + Painterly Grade)
+/*
+ * Two-pass rendering for real-scale space:
+ *
+ *   farScene  (skybox + planets/moons)  farCamera: same pose & FOV, near/far refit every frame
+ *        │                               around the bodies (e.g. 20,000 → 4e7 u)
+ *        ▼   clear depth
+ *   scene     (ship, debris, fields)     camera: 0.25 → 22,000 u
+ *        ▼
+ *   bloom → grade
+ *
+ * One depth buffer can't span 0.25 u cockpit detail and a planet 1,000 km away, so the far
+ * pass is drawn first and the near pass composites over it.
+ */
+const farScene = new THREE.Scene();
+const farCamera = new THREE.PerspectiveCamera(settings.fov, camera.aspect, 1, 1e6);
+
+// Floating origin: once the ship is this far from (0,0,0) the whole world is shifted back so
+// it sits at the origin again, keeping float32 GPU positions precise (see rebaseWorldOrigin)
+const REBASE_DISTANCE = 4000;
+// Local asteroid/debris/dust fields fade out between these mini-warp speeds (u/s), since at
+// hundreds of km/s they'd only flicker past for a single frame
+const FIELD_FADE_START_SPEED = 2500;
+const FIELD_FADE_END_SPEED = 8000;
+// Extra hyperspeed drone level added at full interplanetary cruise (level is 0..1 otherwise)
+const INTERPLANETARY_DRONE_BOOST = 0.45;
+
+// Post-processing pipeline (Far pass → Near pass → Bloom + Painterly Grade)
 const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new RenderPass(farScene, farCamera));
+const nearRenderPass = new RenderPass(scene, camera);
+nearRenderPass.clear = false;
+nearRenderPass.clearDepth = true;
+composer.addPass(nearRenderPass);
 
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
@@ -162,6 +192,38 @@ composer.addPass(bloomPass);
 
 const gradePass = new ShaderPass(GothicGradeShader);
 composer.addPass(gradePass);
+
+/** Matches the far camera to the main one, refits its clip planes, then renders all passes. */
+function renderFrame() {
+  camera.updateMatrixWorld();
+  farCamera.position.copy(camera.position);
+  farCamera.quaternion.copy(camera.quaternion);
+  if (farCamera.fov !== camera.fov || farCamera.aspect !== camera.aspect) {
+    farCamera.fov = camera.fov;
+    farCamera.aspect = camera.aspect;
+    farCamera.updateProjectionMatrix();
+  }
+  if (environment) environment.syncFarCamera(farCamera, window.innerHeight);
+  farCamera.updateMatrixWorld();
+  composer.render();
+}
+
+/**
+ * Shifts the world so the ship is back at the origin. Everything holding an absolute position
+ * (ship, camera rig, contrails, environment) moves by the same vector, so nothing visibly
+ * changes — only the numbers get small again.
+ */
+const _rebaseShift = new THREE.Vector3();
+function rebaseWorldOrigin() {
+  if (flight.position.lengthSq() < REBASE_DISTANCE * REBASE_DISTANCE) return;
+  _rebaseShift.copy(flight.position).negate();
+  flight.position.set(0, 0, 0);
+  cameraRig.shiftFrame(_rebaseShift);
+  for (const item of activeTrails) item.trail.shift(_rebaseShift);
+  hyperspeed.shiftFrame(_rebaseShift);
+  warpArrival.originPos.add(_rebaseShift);
+  environment.rebase(_rebaseShift);
+}
 
 // ======================== DYNAMIC REAL-TIME LIGHTING & SHADOWS ========================
 const lightingRig = new DynamicLightingRig(scene, renderer, currentSector, isMobile);
@@ -208,7 +270,7 @@ function ensureSkybox() {
       isMobile,
       bake: settings.bakeShaders
     });
-    scene.add(skybox.mesh);
+    farScene.add(skybox.mesh);
   }
   return skybox;
 }
@@ -219,6 +281,7 @@ function ensureSpaceEnvironment() {
     environment = new SpaceEnvironment(scene, currentSector, {
       renderer,
       isMobile,
+      farScene,
       mergeMeshes: settings.mergeMeshes,
       bakeShaders: settings.bakeShaders
     });
@@ -731,7 +794,7 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
     syncVisualPipeline();
     lightingRig.update(0.016, flight.position, environment);
     if (skybox) skybox.update(0.016, camera.position);
-    composer.render();
+    renderFrame();
     await loadingScreen.hide(90);
     if (token !== transitionId) return;
     sound.playWarpArrival(settings.warpDuration);
@@ -1317,7 +1380,7 @@ async function enterFlight({ syncUrl = true, captureMouse = false, announce = tr
     flightShadersCompiled = true;
     lightingRig.update(0.016, flight.position, environment);
     if (skybox) skybox.update(0.016, camera.position);
-    composer.render();
+    renderFrame();
   }
 
   syncHudVisibility();
@@ -1442,7 +1505,7 @@ async function enterDevView(
       engines: settings.engines,
       cameraPos: camera.position
     });
-    composer.render();
+    renderFrame();
     await loadingScreen.hide(110);
     if (token !== transitionId) return;
   }
@@ -1808,12 +1871,17 @@ function animate() {
       cameraRig.shiftFrame(hyperState.delta);
       for (const item of activeTrails) item.trail.shift(hyperState.delta);
     }
+    rebaseWorldOrigin();
+    environment.setFieldPresence(
+      1 - THREE.MathUtils.smoothstep(hyperState.extraSpeed, FIELD_FADE_START_SPEED, FIELD_FADE_END_SPEED)
+    );
     const hyperEvents = hyperState.events;
     if (hyperEvents.chargeStarted) sound.startHyperspeedCharge(HYPERSPEED_CHARGE_TIME);
     if (hyperEvents.chargeCancelled) sound.cancelHyperspeedCharge();
     if (hyperEvents.engaged) sound.playHyperspeedEngage();
     if (hyperEvents.released) sound.playHyperspeedRelease(HYPERSPEED_DROP_TIME);
-    sound.updateHyperspeed(hyperState.level);
+    // Drone pitches up & swells further during interplanetary cruise
+    sound.updateHyperspeed(hyperState.level + hyperState.cruise * INTERPLANETARY_DRONE_BOOST);
 
     environment.update(dt, flight.position);
     const activeCollider = activeShip.getActiveCollider();
@@ -1868,7 +1936,7 @@ function animate() {
   gradePass.uniforms.uTime.value = elapsed;
 
   perf.markUpdate();
-  composer.render();
+  renderFrame();
   perf.endFrame();
 }
 

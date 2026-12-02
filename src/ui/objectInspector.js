@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './objectInspector.css';
+import { formatDistance as formatUnits, au } from '../config/units.js';
 
 /* =====================================================================
    OBJECT INSPECTOR — Toggleable [I] Minimalist Object Markers
@@ -19,16 +20,18 @@ const MAX_VISIBLE_GATES = 2;
 const MAX_GATE_RANGE = 1100;
 const MAX_DERELICT_RANGE = 1400;
 const RIGHT_FLIP_MARGIN = 210;
+const FRUSTUM_FAR_PLANE = 4; // THREE.Frustum plane order: right, left, bottom, top, far, near
 
 const CELESTIAL_META = {
-  'aurelia-prime': { name: 'Aurelia Prime', subtitle: 'Oceanic Super-World' },
+  'aurelia-prime': { name: 'Aurelia Prime', subtitle: 'Ice Giant' },
   'aurelia-moon': { name: 'Vespera', subtitle: 'Silicate Moon' },
-  'ochre-hero': { name: 'Saffron IV', subtitle: 'Ochre Gas World' },
+  'ochre-hero': { name: 'Saffron IV', subtitle: 'Ochre Gas Giant' },
   'ochre-moon': { name: 'Cinder', subtitle: 'Iron-Oxide Moon' },
-  'forge-hero': { name: 'Pyreia', subtitle: 'Ringed Volcanic World' },
+  'forge-hero': { name: 'Pyreia', subtitle: 'Ringed Ember Giant' },
   'forge-moon': { name: 'Slag-IX', subtitle: 'Scorched Moon' },
   'viridian-hero': { name: 'Nereid', subtitle: 'Ringed Emerald Giant' },
-  'viridian-moon': { name: 'Aureate', subtitle: 'Sulfur Moon' }
+  'viridian-moon': { name: 'Aureate', subtitle: 'Sulfur Moon' },
+  'aurelia-giant': { name: 'Thalassa', subtitle: 'Ringed Gas Giant' }
 };
 
 const STAR_META = {
@@ -39,13 +42,7 @@ const STAR_META = {
 };
 
 function formatDistance(worldUnits, isAltitude = false) {
-  if (!Number.isFinite(worldUnits)) return 'STAR';
-  const meters = Math.max(0, worldUnits * 10);
-  const prefix = isAltitude ? 'ALT ' : '';
-  if (meters < 1000) return `${prefix}${Math.round(meters)} M`;
-  const km = meters / 1000;
-  if (km < 100) return `${prefix}${km.toFixed(1)} KM`;
-  return `${prefix}${Math.round(km).toLocaleString('en-US')} KM`;
+  return `${isAltitude ? 'ALT ' : ''}${formatUnits(worldUnits)}`;
 }
 
 function getCelestialInfo(spec) {
@@ -201,8 +198,9 @@ export function createObjectInspector({
   }
 
   function projectPoint(worldPos, camera, viewW, viewH) {
+    // No far-plane rejection: real-scale planets sit far beyond the main camera's far plane
+    // (they render in the far pass), and x/y still project correctly past it
     _proj.copy(worldPos).project(camera);
-    if (_proj.z >= 1.0) return null;
     _v1.subVectors(worldPos, camera.position);
     if (_v1.dot(_camForward) <= 0.1) return null;
     return {
@@ -285,6 +283,8 @@ export function createObjectInspector({
     camera.updateMatrixWorld();
     _projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreenMat);
+    // Disable the far plane (index 4) for the same reason — side planes still cull off-screen bodies
+    _frustum.planes[FRUSTUM_FAR_PLANE].constant = Number.MAX_VALUE;
     camera.getWorldDirection(_camForward);
 
     const contacts = [];
@@ -321,7 +321,8 @@ export function createObjectInspector({
               y: clamp(pt.y, 26, viewH - 26),
               name: info.name,
               subtitle: info.subtitle,
-              distLabel: ''
+              // The star sits at infinity in the skybox; its range comes from the map's orbit
+              distLabel: sector.sky.sunDistanceAu ? formatUnits(au(sector.sky.sunDistanceAu)) : ''
             });
           }
         }
@@ -336,7 +337,8 @@ export function createObjectInspector({
       const info = getCelestialInfo(c.spec);
       const rawDist = shipPosition.distanceTo(c.group.position);
       const surfaceDist = Math.max(0, rawDist - c.radius);
-      const isColossal = c.parallax === 0;
+      // Close orbit (within one radius of the surface) reads as altitude rather than range
+      const isColossal = surfaceDist < c.radius;
 
       contacts.push({
         id: `cel_${c.spec.id || info.name}`,

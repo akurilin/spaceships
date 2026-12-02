@@ -654,7 +654,8 @@ export class PlanetsShowcaseEnvironment {
 
   _collectCelestialSpecs() {
     const items = [];
-    for (const map of MAPS) {
+    MAPS.forEach((map, mapIndex) => {
+      let planetSlot = 0;
       for (const cel of map.celestials || []) {
         const displayName =
           cel.name ||
@@ -665,21 +666,24 @@ export class PlanetsShowcaseEnvironment {
         items.push({
           mapName: map.name,
           mapAccent: map.accent,
+          mapIndex,
+          // Extra planets in a map (e.g. Aurelia's outer giant) stack further back in its column
+          planetSlot: cel.type === 'moon' ? 0 : planetSlot++,
           displayName,
           cel
         });
       }
-    }
+    });
     return items;
   }
 
   _addCelestialBay(item, idx, totalPerRow) {
     const isMoon = item.cel.type === 'moon';
-    const col = Math.floor(idx / 2); // Each map has 1 planet + 1 moon -> align planet & its moon in same column!
+    const col = item.mapIndex; // One column per map: planets & moons of the same map line up
     const spacingX = 82;
     const startX = -((totalPerRow - 1) * spacingX) * 0.5;
     const x = startX + col * spacingX;
-    const z = isMoon ? 58 : -16;
+    const z = isMoon ? 58 : -16 - item.planetSlot * 74;
     const radius = isMoon ? 12 : 22; // >= 20 so colossal-atmo shell thickness > 1.0!
     const y = isMoon ? 18 : 30;
     const pos = new THREE.Vector3(x, y, z);
@@ -755,7 +759,7 @@ export class PlanetsShowcaseEnvironment {
 
   _buildCelestialsSync() {
     const items = this._collectCelestialSpecs();
-    const cols = Math.ceil(items.length / 2);
+    const cols = MAPS.length;
     items.forEach((item, idx) => this._addCelestialBay(item, idx, cols));
     this._buildPresets();
   }
@@ -769,7 +773,7 @@ export class PlanetsShowcaseEnvironment {
     this._buildArena();
 
     const items = this._collectCelestialSpecs();
-    const cols = Math.ceil(items.length / 2);
+    const cols = MAPS.length;
     for (let idx = 0; idx < items.length; idx++) {
       const item = items[idx];
       const pct = Math.round(28 + ((idx + 1) / (items.length + 1)) * 60);

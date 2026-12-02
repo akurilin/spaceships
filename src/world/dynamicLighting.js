@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 
+// Planet angular size (sin of angular radius) over which planetshine fades in, e.g. 0.05 ≈ a
+// 6° wide disc → none, 0.6 ≈ planet filling a third of the sky → full
+const PLANETSHINE_FADE_SIN_MIN = 0.05;
+const PLANETSHINE_FADE_SIN_MAX = 0.6;
+
 /**
  * Generates a physically grounded, dark-space directional PMREM environment map
  * tailored to the current map's actual nebula, sun & planetshine palette (replacing a bright
@@ -215,9 +220,17 @@ export class DynamicLightingRig {
 
     // 2. If orbiting a world-space colossal planet, orient planetshine bounce dynamically from it
     if (environment && environment.primaryWorldPlanet && this.sector?.lights?.planetBounceIntensity) {
-      const pCenter = environment.primaryWorldPlanet.group.position;
-      this._planetBounceDir.subVectors(pCenter, shipPos).normalize();
+      const planet = environment.primaryWorldPlanet;
+      const pCenter = planet.group.position;
+      this._planetBounceDir.subVectors(pCenter, shipPos);
+      const dist = this._planetBounceDir.length();
+      this._planetBounceDir.multiplyScalar(1 / Math.max(dist, 1e-6));
       this.planetBounceLight.position.copy(this._planetBounceDir).multiplyScalar(220);
+      // Planetshine scales with how much sky the planet fills: full in low orbit, fading to
+      // nothing once mini-warp carries you out to a distant moon (sinR ≈ 0.86 at spawn)
+      const sinR = planet.radius / Math.max(dist, planet.radius);
+      const fill = THREE.MathUtils.smoothstep(sinR, PLANETSHINE_FADE_SIN_MIN, PLANETSHINE_FADE_SIN_MAX);
+      this.planetBounceLight.intensity = this.sector.lights.planetBounceIntensity * fill;
     }
 
     // 3. Dynamic Derelict Station bay/core fly-by light

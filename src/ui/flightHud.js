@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import './flightHud.css';
 import { THROTTLE_CRUISE } from '../flight/flightController.js';
 import { HYPERSPEED_PHASE } from '../flight/hyperspeed.js';
+import { METERS_PER_UNIT, formatSpeed } from '../config/units.js';
 
-const SPEED_DISPLAY_SCALE = 10;
+const SPEED_DISPLAY_SCALE = METERS_PER_UNIT;
 const SEGMENT_COUNT = 10;
+// Hyperspeed cruise tier (0..1) above which the HUD switches to the interplanetary state
+const INTERPLANETARY_HUD_THRESHOLD = 0.5;
 const RADAR_CENTER = 54;
 const RADAR_RADIUS = 44;
 const RADAR_MAX_BLIP_R = 40;
@@ -13,9 +16,11 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function formatSpeed(val) {
-  const n = Math.max(0, Math.round(val));
-  return n >= 10000 ? n.toLocaleString('en-US') : String(n);
+/** Warp multiplier readout, e.g. ×4.2, ×870, ×31K */
+function formatMultiplier(mult) {
+  if (mult < 100) return `×${mult.toFixed(1)}`;
+  if (mult < 10000) return `×${Math.round(mult)}`;
+  return `×${Math.round(mult / 1000)}K`;
 }
 
 function computeTargetSpeed(throttleSetting, cruiseSpeed, boostSpeed) {
@@ -123,6 +128,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
   const ladderTargetEl = layerEl.querySelector('.fhud-ladder-target');
   const ladderNeedleEl = layerEl.querySelector('.fhud-ladder-needle');
   const speedNumEl = layerEl.querySelector('.fhud-speed-num');
+  const speedUnitEl = layerEl.querySelector('.fhud-speed-unit');
   const powerPctEl = layerEl.querySelector('.fhud-power-pct');
   const segFills = [...layerEl.querySelectorAll('.fhud-seg-fill')];
   const statusLineEl = layerEl.querySelector('.fhud-status-line');
@@ -138,6 +144,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
 
   let lastStateKey = '';
   let lastSpeedStr = '';
+  let lastUnitStr = '';
   let lastPctStr = '';
   let lastStatusStr = '';
 
@@ -253,7 +260,6 @@ export function createFlightHud({ root, crestMount = null } = {}) {
     const cfgBoost = flight.config?.boostSpeed || boostSpeed;
     const extraWarp = (warpState?.extraSpeed || 0) + (hyperState?.extraSpeed || 0);
     const totalSpeed = flight.speed + extraWarp;
-    const displaySpeed = totalSpeed * SPEED_DISPLAY_SCALE;
 
     const targetSpeed = computeTargetSpeed(flight.throttleSetting, cfgCruise, cfgBoost);
     const actualNorm = clamp01(flight.speed / cfgBoost);
@@ -274,7 +280,7 @@ export function createFlightHud({ root, crestMount = null } = {}) {
       const rem = clamp01(1 - (warpState.progress ?? 1));
       stateKey = 'arrival';
       statusText = 'WARP ARRIVAL';
-      pctText = `×${(totalSpeed / cfgBoost).toFixed(1)}`;
+      pctText = formatMultiplier(totalSpeed / cfgBoost);
       segmentFraction = rem;
       ladderNorm = 1;
     } else if (hPhase === HYPERSPEED_PHASE.CHARGING) {
@@ -285,21 +291,24 @@ export function createFlightHud({ root, crestMount = null } = {}) {
       segmentFraction = hCharge;
     } else if (hPhase === HYPERSPEED_PHASE.ENGAGED) {
       const mult = totalSpeed / cfgBoost;
-      const governed = hSpool > 0.25 && hLevel < hSpool * 0.86;
-      stateKey = governed ? 'governor' : 'warp';
+      const governed = Boolean(hyperState?.governed);
+      const interplanetary = (hyperState?.cruise || 0) > INTERPLANETARY_HUD_THRESHOLD;
+      stateKey = governed ? 'governor' : interplanetary ? 'hyperwarp' : 'warp';
       statusText = governed
         ? 'APPROACH GOVERNOR'
-        : hSpool < 0.92
-          ? 'ENGAGING MINI-WARP'
-          : 'MINI-WARP ACTIVE';
-      pctText = `×${mult.toFixed(1)}`;
+        : interplanetary
+          ? 'INTERPLANETARY CRUISE'
+          : hSpool < 0.92
+            ? 'ENGAGING MINI-WARP'
+            : 'MINI-WARP ACTIVE';
+      pctText = formatMultiplier(mult);
       segmentFraction = hLevel;
       ladderNorm = 1;
     } else if (hPhase === HYPERSPEED_PHASE.RELEASING) {
       const mult = Math.max(1, totalSpeed / cfgBoost);
       stateKey = 'warp';
       statusText = 'EXITING MINI-WARP';
-      pctText = mult > 1.08 ? `×${mult.toFixed(1)}` : `${Math.round(actualNorm * 100)}%`;
+      pctText = mult > 1.08 ? formatMultiplier(mult) : `${Math.round(actualNorm * 100)}%`;
       segmentFraction = hLevel > 0.04 ? hLevel : actualNorm;
       ladderNorm = clamp01(totalSpeed / cfgBoost);
     } else {
@@ -336,10 +345,15 @@ export function createFlightHud({ root, crestMount = null } = {}) {
       layerEl.dataset.state = stateKey;
       lastStateKey = stateKey;
     }
-    const speedStr = formatSpeed(displaySpeed);
+    // Unit adapts to magnitude: m/s in combat, km/s on mini-warp, fractions of c between worlds
+    const { value: speedStr, unit: unitStr } = formatSpeed(totalSpeed);
     if (speedStr !== lastSpeedStr) {
       speedNumEl.textContent = speedStr;
       lastSpeedStr = speedStr;
+    }
+    if (unitStr !== lastUnitStr) {
+      speedUnitEl.textContent = unitStr;
+      lastUnitStr = unitStr;
     }
     if (pctText !== lastPctStr) {
       powerPctEl.textContent = pctText;
