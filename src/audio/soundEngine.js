@@ -134,26 +134,6 @@ export class SoundEngine {
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.12);
   }
 
-  playRollWhoosh() {
-    if (!this.started || this.muted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.18);
-    osc.frequency.exponentialRampToValueAtTime(110, now + 0.5);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.16, now + 0.1);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
-
-    osc.connect(gain);
-    gain.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.55);
-  }
-
   playGateChime() {
     if (!this.started || this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;

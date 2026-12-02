@@ -3,44 +3,6 @@
    Self-contained styles imported directly by src/ui/flightHud.js.
    ===================================================================== */
 
-/* Hide top button bar on desktop (PC uses Escape pause menu); keep visible on mobile/touch */
-@media (hover: hover) and (pointer: fine) and (min-width: 901px) {
-  .flight-hud:not(.touch-active) .hud-top {
-    display: none;
-  }
-}
-
-/* Mobile-only compact top-left crest */
-.fhud-crest {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 11px;
-  background: rgba(6, 7, 10, 0.56);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(217, 209, 193, 0.14);
-  border-radius: 2px;
-  font-family: var(--font-display);
-  font-size: 10.5px;
-  letter-spacing: 0.18em;
-  white-space: nowrap;
-}
-
-.fhud-crest-callsign {
-  font-weight: 700;
-  color: #f2f5f7;
-}
-
-.fhud-crest-sep {
-  color: rgba(217, 209, 193, 0.3);
-}
-
-.fhud-crest-sector {
-  color: var(--accent);
-  font-weight: 600;
-}
-
 /* Minimal open-center 4-tick crosshair reticle (replaces old circular ring) */
 .flight-hud .flight-reticle {
   width: 30px;

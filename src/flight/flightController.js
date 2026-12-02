@@ -52,8 +52,8 @@ const ROLL_RESPONSE = 2.4;
  *                     up" still means "nose up" relative to the cockpit. The chase camera is
  *                     locked to this frame, so Q/E rotates the whole view with the ship.
  *   quaternion      — what the ship mesh shows: body attitude plus cosmetic banking into
- *                     turns/strafes and the touch barrel-roll spin. The camera ignores these,
- *                     so the horizon only rotates when the pilot actually rolls.
+ *                     turns/strafes. The camera ignores this, so the horizon only rotates
+ *                     when the pilot actually rolls (Q/E, or the touch roll buttons).
  */
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
@@ -80,12 +80,6 @@ export class FlightController {
     this.throttleNorm = THROTTLE_CRUISE; // smoothed lever, drives plume size & HUD bar
     this.throttleSetting = THROTTLE_CRUISE; // raw lever position set by W/S
     this.smoothStrafe = 0;
-
-    // Barrel roll animation state
-    this.rollTimer = 0;
-    this.rollDuration = 0.62;
-    this.rollDirection = 0;
-    this.extraRollAngle = 0;
 
     this.config = { ...handlingConfig };
 
@@ -137,8 +131,6 @@ export class FlightController {
     this.smoothRoll = 0;
     this.yawVel = 0;
     this.pitchVel = 0;
-    this.rollTimer = 0;
-    this.extraRollAngle = 0;
     this._deflectVel.set(0, 0, 0);
     this._euler.set(this.pitch, this.yaw, spawn?.roll || 0, 'YXZ');
     this.bodyQuaternion.setFromEuler(this._euler);
@@ -147,20 +139,12 @@ export class FlightController {
     this.velocity.copy(this._forward).multiplyScalar(this.speed);
   }
 
-  triggerBarrelRoll(dir = 1) {
-    if (this.rollTimer > 0) return false;
-    this.rollDirection = dir >= 0 ? 1 : -1;
-    this.rollTimer = this.rollDuration;
-    return true;
-  }
-
   updateHangarIdle(dt, time) {
     // Gentle zero-G hover bobbing in hangar view
     this.position.set(0, Math.sin(time * 1.15) * 0.45, 24);
     this.yaw = Math.sin(time * 0.4) * 0.08;
     this.pitch = Math.sin(time * 0.75) * 0.035;
     this.bank = Math.cos(time * 0.65) * 0.055;
-    this.extraRollAngle = 0;
     this.throttleNorm = 0.35;
     this.speed = this.config.cruiseSpeed;
     // Hangar showcase still uses simple euler hover angles
@@ -203,20 +187,7 @@ export class FlightController {
     const bankAlpha = 1 - Math.exp(-cfg.rollRate * BANK_SMOOTHING * dt);
     this.bank += (targetBank - this.bank) * bankAlpha;
 
-    // 4. Crisp 360° Barrel Roll
-    let lateralKick = 0;
-    if (this.rollTimer > 0) {
-      this.rollTimer = Math.max(0, this.rollTimer - dt);
-      const t = 1 - this.rollTimer / this.rollDuration;
-      // Smooth quintic ease-in-out full 2π spin
-      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      this.extraRollAngle = -this.rollDirection * eased * Math.PI * 2;
-      lateralKick = this.rollDirection * Math.sin(t * Math.PI) * 24;
-    } else {
-      this.extraRollAngle = 0;
-    }
-
-    // 5. Throttle lever: W accelerates up toward max speed; releasing W smoothly relaxes
+    // 4. Throttle lever: W accelerates up toward max speed; releasing W smoothly relaxes
     // throttleSetting back to THROTTLE_CRUISE so speed coasts down along a gentle S-curve
     // with zero initial jerk. S (or X all-stop) still brakes responsively below cruise.
     const throttleInput = input.throttle || 0;
@@ -260,7 +231,7 @@ export class FlightController {
     }
     this.throttleNorm += (s - this.throttleNorm) * (1 - Math.exp(-5.0 * dt));
 
-    // 6. Compose orientation & integrate fluid velocity with light momentum drift
+    // 5. Compose orientation & integrate fluid velocity with light momentum drift
     this._syncQuaternion();
 
     // Thrust follows the true attitude (cosmetic bank must not tilt the strafe direction)
@@ -268,7 +239,7 @@ export class FlightController {
     this._right.set(1, 0, 0).applyQuaternion(this.bodyQuaternion);
 
     this._desiredVel.copy(this._forward).multiplyScalar(this.speed);
-    const lateral = lateralKick + this.smoothStrafe * cfg.cruiseSpeed * STRAFE_SPEED_FRACTION;
+    const lateral = this.smoothStrafe * cfg.cruiseSpeed * STRAFE_SPEED_FRACTION;
     if (lateral !== 0) {
       this._desiredVel.addScaledVector(this._right, lateral);
     }
@@ -280,7 +251,7 @@ export class FlightController {
       this.velocity.set(0, 0, 0);
     }
 
-    // 7. Substepped position integration + hard depenetration & elastic shield deflection
+    // 6. Substepped position integration + hard depenetration & elastic shield deflection
     this._deflectVel.multiplyScalar(Math.exp(-3.8 * dt));
     this._frameImpact.hit = false;
     this._frameImpact.impactSpeed = 0;
@@ -373,11 +344,11 @@ export class FlightController {
     this.bodyQuaternion.multiply(this._tmpQuat.setFromAxisAngle(axis, angle));
   }
 
-  /** Ship mesh attitude = body attitude + cosmetic bank/barrel-roll about local forward. */
+  /** Ship mesh attitude = body attitude + cosmetic bank about local forward. */
   _syncQuaternion() {
     this.quaternion
       .copy(this.bodyQuaternion)
-      .multiply(this._tmpQuat.setFromAxisAngle(AXIS_Z, this.bank + this.extraRollAngle));
+      .multiply(this._tmpQuat.setFromAxisAngle(AXIS_Z, this.bank));
   }
 
   /** Current yaw turn as a fraction of the max turn rate (−1..1, + = turning right). */

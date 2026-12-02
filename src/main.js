@@ -393,17 +393,13 @@ const hangarUI = document.getElementById('hangar-ui');
 const flightHUD = document.getElementById('flight-hud');
 const shipViewHUD = document.getElementById('shipview-hud');
 
-const hudSectorDotEl = document.getElementById('hud-sector-dot');
 const flightReticleEl = document.getElementById('flight-reticle');
 const captureHintEl = document.getElementById('capture-hint');
 const RETICLE_AIM_RADIUS_PX = 120;
 const hudToastEl = document.getElementById('hud-toast');
 const touchControlsEl = document.getElementById('touch-controls');
 
-const flightHud = createFlightHud({
-  root: flightHUD,
-  crestMount: flightHUD.querySelector('.hud-top')
-});
+const flightHud = createFlightHud({ root: flightHUD });
 
 const objectInspector = createObjectInspector({
   root: flightHUD,
@@ -494,16 +490,8 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 
-const btnSector = document.getElementById('btn-sector');
-const btnInvert = document.getElementById('btn-invert');
-const invertLabel = document.getElementById('invert-label');
-const btnTouchToggle = document.getElementById('btn-touch-toggle');
-const btnFlightDev = document.getElementById('btn-flight-dev');
-const btnFlightSettings = document.getElementById('btn-flight-settings');
-const btnMute = document.getElementById('btn-mute');
-const iconSoundOn = document.getElementById('icon-sound-on');
-const iconSoundOff = document.getElementById('icon-sound-off');
-const btnHangar = document.getElementById('btn-hangar');
+// Touch-only pause button (replaces the old top button bar); desktop pauses with Escape
+const btnFlightPause = document.getElementById('btn-flight-pause');
 
 // Developer Visualizer HUD refs
 const svBadgeEl = document.getElementById('sv-badge');
@@ -771,9 +759,7 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   settings.map = currentSector.id;
 
   applyAccentColor(currentSector.accent);
-  flightHud.setSector(currentSector);
   syncPauseMenuState();
-  hudSectorDotEl.style.background = currentSector.accent;
   mainMenu?.render();
 
   if (needsHeavyRebuild) {
@@ -1014,12 +1000,9 @@ const inputManager = new InputManager({
   joystickKnob: document.getElementById('joystick-knob'),
   boostBtn: document.getElementById('touch-boost'),
   brakeBtn: document.getElementById('touch-brake'),
-  rollBtn: document.getElementById('touch-roll'),
-  onBarrelRoll: (dir) => {
-    if (flight.triggerBarrelRoll(dir)) {
-      sound.playRollWhoosh();
-    }
-  },
+  warpBtn: document.getElementById('touch-warp'),
+  rollLeftBtn: document.getElementById('touch-roll-left'),
+  rollRightBtn: document.getElementById('touch-roll-right'),
   onHangarDrag: (dx) => {
     cameraRig.addHangarOrbit(dx);
   },
@@ -1100,8 +1083,6 @@ function applyAllSettings({ syncUrl = false } = {}) {
   // Controls
   inputManager.invertY = settings.invertY;
   inputManager.sensitivity = settings.sensitivity;
-  invertLabel.textContent = settings.invertY ? 'Pitch: Invert' : 'Pitch: Normal';
-  btnInvert.classList.toggle('active', settings.invertY);
 
   ghostCamera.setMoveSpeed(settings.ghostSpeed);
   ghostCamera.setSensitivity(settings.sensitivity);
@@ -1111,18 +1092,14 @@ function applyAllSettings({ syncUrl = false } = {}) {
   touchControlsEl.classList.toggle('visible', settings.touchControls === 'on');
   touchControlsEl.classList.toggle('force-off', settings.touchControls === 'off');
   flightHUD.classList.toggle('touch-active', settings.touchControls === 'on');
-  btnTouchToggle.classList.toggle('active', settings.touchControls === 'on');
 
   // Audio
-  // Only an audio setting change should override the pilot's HUD mute.
+  // Only an audio setting change touches the engine's mute state.
   if (sound.enabled !== settings.audio) {
     sound.enabled = settings.audio;
     sound.setMuted(!settings.audio);
     if (sound.enabled) sound.init();
   }
-  btnMute.classList.toggle('hidden', !settings.audio);
-  iconSoundOn.classList.toggle('hidden', sound.muted);
-  iconSoundOff.classList.toggle('hidden', !sound.muted);
 
   // Perf & HUD
   syncHudVisibility();
@@ -1574,28 +1551,7 @@ devPerfToggle.addEventListener('click', () => {
   applyAllSettings({ syncUrl: true });
 });
 
-btnHangar.addEventListener('click', () => enterMenu({ syncUrl: true }));
-btnFlightDev.addEventListener('click', openDeveloperModal);
-btnFlightSettings.addEventListener('click', openSettingsModal);
-
-btnSector.addEventListener('click', () => {
-  sound.init();
-  selectSector(currentSectorIndex + 1, true, { syncUrl: true });
-});
-btnInvert.addEventListener('click', () => {
-  settings.invertY = !settings.invertY;
-  applyAllSettings({ syncUrl: true });
-});
-btnTouchToggle.addEventListener('click', () => {
-  settings.touchControls = settings.touchControls === 'on' ? 'off' : 'on';
-  applyAllSettings({ syncUrl: true });
-});
-btnMute.addEventListener('click', () => {
-  sound.init();
-  sound.setMuted(!sound.muted);
-  iconSoundOn.classList.toggle('hidden', sound.muted);
-  iconSoundOff.classList.toggle('hidden', !sound.muted);
-});
+btnFlightPause.addEventListener('click', openPauseMenu);
 
 // Developer Visualizer HUD buttons
 svBtnDev.addEventListener('click', openDeveloperModal);
@@ -1685,9 +1641,29 @@ function isMenuPaused() {
   );
 }
 
-/** Suspends audio whenever the game is frozen or menu-paused; resumes when neither. */
+/*
+ * Portrait lock: on phones the game is landscape-only. While the device is held upright a
+ * black "rotate your phone" screen covers everything (CSS, same media query) and the game
+ * stands completely still. Turning sideways during flight lands on the pause menu, so the
+ * player resumes deliberately instead of being dropped straight back into motion.
+ */
+const portraitLockQuery = window.matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 900px)');
+let portraitLocked = portraitLockQuery.matches;
+function onPortraitLockChange() {
+  portraitLocked = portraitLockQuery.matches;
+  if (portraitLocked) {
+    inputManager.setFlightActive(false);
+  } else {
+    inputManager.setFlightActive(appMode === 'flight');
+    clock.getDelta(); // drop the locked interval so dt doesn't spike
+  }
+  syncAudioPause();
+}
+portraitLockQuery.addEventListener('change', onPortraitLockChange);
+
+/** Suspends audio whenever the game is frozen, menu-paused or portrait-locked. */
 function syncAudioPause() {
-  const want = freezeFrame || isMenuPaused();
+  const want = freezeFrame || portraitLocked || isMenuPaused();
   if (want === audioPaused) return;
   audioPaused = want;
   sound.setFrozen(want);
@@ -1797,8 +1773,6 @@ window.addEventListener('keydown', (e) => {
 
 // ======================== INITIAL BOOT FROM URL ========================
 applyAccentColor(currentSector.accent);
-flightHud.setSector(currentSector);
-hudSectorDotEl.style.background = currentSector.accent;
 selectShip(currentShipId, { syncUrl: false });
 applyAllSettings({ syncUrl: false });
 
@@ -1914,8 +1888,13 @@ let elapsed = 0;
 function animate() {
   requestAnimationFrame(animate);
   syncAudioPause();
-  // Freeze frame (P): no updates and no new render — the canvas holds the last frame
+  // Freeze frame (P) / portrait lock: no updates and no new render
   if (freezeFrame) return;
+  if (portraitLocked) {
+    // Also catches a flight that launched while upright; the menu waits behind the overlay
+    if (appMode === 'flight' && !loadingScreen.visible && !isMenuPaused()) openPauseMenu();
+    return;
+  }
   // Menu pause (Esc): simulation stands still, the same frame keeps rendering under the menu.
   // Elapsed time is discarded so nothing jumps forward on resume.
   if (isMenuPaused() && !loadingScreen.visible) {

@@ -33,28 +33,10 @@ function computeTargetSpeed(throttleSetting, cruiseSpeed, boostSpeed) {
 
 /**
  * Self-contained minimalist vector Flight HUD + circular 3D radar.
- * Mounts directly into `#flight-hud` and exposes `setShip`, `setSector`, `update`, `dispose`.
+ * Mounts directly into `#flight-hud` and exposes `setShip`, `update`, `dispose`.
  */
-export function createFlightHud({ root, crestMount = null } = {}) {
+export function createFlightHud({ root } = {}) {
   if (!root) throw new Error('createFlightHud requires a root element');
-
-  // Compact mobile-only crest (hidden on desktop via CSS along with .hud-top)
-  let crestEl = null;
-  let crestCallsignEl = null;
-  let crestSectorEl = null;
-
-  if (crestMount) {
-    crestEl = document.createElement('div');
-    crestEl.className = 'fhud-crest';
-    crestEl.innerHTML = `
-      <span class="fhud-crest-callsign">WING-60</span>
-      <span class="fhud-crest-sep">/</span>
-      <span class="fhud-crest-sector">AURELIA ORBIT</span>
-    `;
-    crestCallsignEl = crestEl.querySelector('.fhud-crest-callsign');
-    crestSectorEl = crestEl.querySelector('.fhud-crest-sector');
-    crestMount.prepend(crestEl);
-  }
 
   // Minimal floating vector instrumentation layer
   const layerEl = document.createElement('div');
@@ -150,18 +132,12 @@ export function createFlightHud({ root, crestMount = null } = {}) {
 
   function setShip(shipConfig) {
     if (!shipConfig) return;
-    if (crestCallsignEl) crestCallsignEl.textContent = shipConfig.callsign;
     cruiseSpeed = shipConfig.handling?.cruiseSpeed || 46;
     boostSpeed = shipConfig.handling?.boostSpeed || 92;
 
     const cruisePct = clamp01(cruiseSpeed / boostSpeed) * 100;
     ladderCruiseEl.style.bottom = `${cruisePct.toFixed(1)}%`;
     maxBoundEl.textContent = String(Math.round(boostSpeed * SPEED_DISPLAY_SCALE));
-  }
-
-  function setSector(sector) {
-    if (!sector) return;
-    if (crestSectorEl) crestSectorEl.textContent = sector.name.toUpperCase();
   }
 
   function updateSegments(fraction) {
@@ -317,9 +293,6 @@ export function createFlightHud({ root, crestMount = null } = {}) {
         stateKey = 'cruise';
         statusText = 'WARP ABORTED';
         segmentFraction = hCharge;
-      } else if (flight.rollTimer > 0) {
-        stateKey = flight.isBoosting ? 'boost' : 'cruise';
-        statusText = 'ROLL';
       } else if (flight.speed < 0.8 && flight.throttleSetting <= 0.01) {
         stateKey = 'stopped';
         statusText = 'ALL STOP';
@@ -375,12 +348,10 @@ export function createFlightHud({ root, crestMount = null } = {}) {
 
   function dispose() {
     layerEl.remove();
-    crestEl?.remove();
   }
 
   return {
     setShip,
-    setSector,
     update,
     dispose
   };

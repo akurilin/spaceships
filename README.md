@@ -68,7 +68,7 @@ Pilot three distinct frontier craft across four sprawling orbital sectors, or op
 | **A / D** | Lateral strafe |
 | **Q / E** | Roll counter-clockwise / clockwise |
 | **Mouse Wheel** | Zoom chase camera closer / further from ship |
-| **Touch / Mobile** | On-screen analog stick + Boost / Slow / Roll buttons |
+| **Touch / Mobile** | Landscape only. On-screen analog stick + Slow / Boost / Warp (hold) + hold Roll Left / Roll Right; top-right pause button opens the menu |
 
 ### Developer Visualizers (Ghost Camera)
 

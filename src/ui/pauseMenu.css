@@ -29,6 +29,8 @@
 .pm-panel {
   width: 100%;
   max-width: 340px;
+  max-height: 100%;
+  overflow-y: auto;
   padding: 28px 30px 22px;
   background: rgba(6, 7, 10, 0.88);
   border: 1px solid rgba(217, 209, 193, 0.14);
@@ -161,4 +163,32 @@
   color: rgba(242, 236, 224, 0.78);
   font-family: var(--font-mono);
   margin-right: 4px;
+}
+
+/* Touch devices: keyboard hints don't apply, and short landscape screens need a tighter panel */
+@media (hover: none) and (pointer: coarse) {
+  .pm-controls,
+  .pm-item.is-primary .pm-item-meta {
+    display: none;
+  }
+}
+
+@media (max-height: 500px) {
+  .pm-backdrop {
+    padding: 12px;
+  }
+
+  .pm-panel {
+    padding: 16px 22px 14px;
+    gap: 10px;
+  }
+
+  .pm-head {
+    padding-bottom: 8px;
+  }
+
+  .pm-item {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
 }

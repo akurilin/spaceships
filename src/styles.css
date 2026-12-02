@@ -696,10 +696,66 @@ body {
   color: var(--text-muted);
 }
 
-.touch-btn.secondary {
-  width: 58px;
-  height: 58px;
+.roll-cluster {
+  display: flex;
+  gap: 12px;
+}
+
+.touch-btn.roll {
+  width: 60px;
+  height: 60px;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  color: var(--text-muted);
+}
+
+.touch-btn.roll svg {
+  color: #fff;
+}
+
+.touch-btn.roll.pressed svg {
+  color: #081218;
+}
+
+/* Single minimal pause button: replaces the old top button bar on touch devices.
+   Desktop flight pauses with Escape, so it stays hidden there unless the touch pad is forced on. */
+.flight-pause-btn {
+  display: none;
+  pointer-events: auto;
+  margin-left: auto;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid rgba(217, 209, 193, 0.2);
+  background: rgba(6, 7, 10, 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(242, 236, 224, 0.82);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.flight-pause-btn:active {
+  background: rgba(var(--accent-rgb), 0.45);
+  border-color: rgba(var(--accent-rgb), 0.8);
+}
+
+.flight-hud.touch-active .flight-pause-btn {
+  display: inline-flex;
+}
+
+.touch-btn.warp {
+  width: 62px;
+  height: 62px;
   font-size: 11px;
+  color: var(--text-muted);
+  border-color: rgba(150, 190, 255, 0.4);
 }
 
 .touch-btn.pressed {
@@ -714,8 +770,8 @@ body {
   .touch-controls {
     display: flex;
   }
-  .desktop-only {
-    display: none !important;
+  .flight-pause-btn {
+    display: inline-flex;
   }
   .hint-mobile {
     display: inline;
@@ -805,7 +861,6 @@ body {
   }
 
   .hud-toast {
-    top: 108px;
     font-size: 11.5px;
   }
 }
@@ -1998,4 +2053,62 @@ body.freeze-frame *::before,
 body.freeze-frame *::after {
   animation-play-state: paused !important;
   transition: none !important;
+}
+
+/* ======================== PORTRAIT LOCK (PHONES) ======================== */
+/* Shown on touch devices in portrait; main.js pauses the game while it is up. */
+.rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: #000;
+  color: var(--bone, #d9d1c1);
+  text-align: center;
+  touch-action: none;
+}
+
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 900px) {
+  .rotate-overlay {
+    display: flex;
+  }
+}
+
+.rotate-icon {
+  margin-bottom: 8px;
+  color: rgba(242, 236, 224, 0.9);
+}
+
+.rotate-phone {
+  transform-origin: 48px 43px;
+  animation: rotate-phone-hint 2.4s ease-in-out infinite;
+}
+
+@keyframes rotate-phone-hint {
+  0%, 20% { transform: rotate(0deg); }
+  50%, 75% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.rotate-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.rotate-sub {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(217, 209, 193, 0.5);
 }

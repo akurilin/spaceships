@@ -51,6 +51,20 @@
   <body>
     <canvas id="viewport"></canvas>
 
+    <!-- Phones in portrait: the game is landscape-only, so everything pauses behind this -->
+    <div id="rotate-overlay" class="rotate-overlay" role="alert" aria-live="assertive">
+      <svg class="rotate-icon" width="96" height="96" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <g class="rotate-phone">
+          <rect x="34" y="18" width="28" height="50" rx="4" />
+          <line x1="44" y1="61" x2="52" y2="61" />
+        </g>
+        <path d="M22 70a30 30 0 0 0 30 12" />
+        <path d="M49 86l4-4-4-4" />
+      </svg>
+      <p class="rotate-title">Rotate your phone</p>
+      <p class="rotate-sub">This game plays in landscape</p>
+    </div>
+
     <!-- LOADING SCREEN (visible immediately on frame 0, reused between heavy asset transitions) -->
     <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
       <div class="loading-card">
@@ -133,40 +147,14 @@
     <!-- IN-FLIGHT HUD -->
     <div id="flight-hud" class="flight-hud hidden">
       <div class="hud-top">
-        <!-- Ship & sector crest + bottom instrument deck are mounted by src/ui/flightHud.js -->
-        <div class="hud-actions">
-          <button id="btn-sector" class="hud-btn" type="button" title="Switch Space Map">
-            <span class="sector-dot" id="hud-sector-dot"></span>
-            <span class="hud-btn-label">Map</span>
-          </button>
-          <button id="btn-invert" class="hud-btn" type="button" title="Toggle Invert Pitch">
-            <span class="hud-btn-label" id="invert-label">Pitch: Normal</span>
-          </button>
-          <button id="btn-touch-toggle" class="hud-btn desktop-only" type="button" title="Toggle On-Screen Touch Controls">
-            <span class="hud-btn-label">Pad</span>
-          </button>
-          <button id="btn-flight-dev" class="hud-btn" type="button" title="Open Developer Menu (Visualizers & Maps)">
-            <span class="hud-btn-label">Developer</span>
-          </button>
-          <button id="btn-flight-settings" class="hud-btn" type="button" title="Open Settings">
-            <span class="hud-btn-label">Settings</span>
-          </button>
-          <button id="btn-mute" class="hud-btn icon-btn" type="button" title="Toggle Audio" aria-label="Toggle Audio">
-            <svg id="icon-sound-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M11 5L6 9H2v6h4l5 4V5z" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-            </svg>
-            <svg id="icon-sound-off" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M11 5L6 9H2v6h4l5 4V5z" />
-              <line x1="23" y1="9" x2="17" y2="15" />
-              <line x1="17" y1="9" x2="23" y2="15" />
-            </svg>
-          </button>
-          <button id="btn-hangar" class="hud-btn accent-outline" type="button" title="Return to Main Menu">
-            <span class="hud-btn-label">Menu</span>
-          </button>
-        </div>
+        <!-- Touch devices only: single minimal pause button (desktop pauses with Escape).
+             The bottom instrument deck is mounted by src/ui/flightHud.js. -->
+        <button id="btn-flight-pause" class="flight-pause-btn" type="button" title="Pause / Menu" aria-label="Pause and open menu">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <rect x="2.5" y="1.5" width="3" height="11" fill="currentColor" />
+            <rect x="8.5" y="1.5" width="3" height="11" fill="currentColor" />
+          </svg>
+        </button>
       </div>
 
       <!-- Subtle floating reticle -->
@@ -189,15 +177,33 @@
         </div>
 
         <div class="action-cluster">
-          <button id="touch-roll" class="touch-btn secondary" type="button">
-            <span>ROLL</span>
-          </button>
+          <!-- Held like Q/E: rolls the ship about its forward axis (the view rolls with it) -->
+          <div class="roll-cluster">
+            <button id="touch-roll-left" class="touch-btn roll" type="button" aria-label="Roll left">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 15a8 8 0 0 0-14.2-6.4" />
+                <path d="M4 3.5v5.5h5.5" />
+              </svg>
+              <span>ROLL</span>
+            </button>
+            <button id="touch-roll-right" class="touch-btn roll" type="button" aria-label="Roll right">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 15a8 8 0 0 1 14.2-6.4" />
+                <path d="M20 3.5v5.5h-5.5" />
+              </svg>
+              <span>ROLL</span>
+            </button>
+          </div>
           <div class="throttle-cluster">
             <button id="touch-brake" class="touch-btn brake" type="button">
               <span>SLOW</span>
             </button>
             <button id="touch-boost" class="touch-btn boost" type="button">
               <span>BOOST</span>
+            </button>
+            <!-- Held like Shift: charges and sustains mini-warp -->
+            <button id="touch-warp" class="touch-btn warp" type="button">
+              <span>WARP</span>
             </button>
           </div>
         </div>

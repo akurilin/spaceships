@@ -29,8 +29,9 @@ export class InputManager {
     joystickKnob,
     boostBtn,
     brakeBtn,
-    rollBtn,
-    onBarrelRoll,
+    warpBtn,
+    rollLeftBtn,
+    rollRightBtn,
     onHangarDrag,
     onAllStop,
     onWheelZoom
@@ -41,8 +42,9 @@ export class InputManager {
     this.joystickKnob = joystickKnob;
     this.boostBtn = boostBtn;
     this.brakeBtn = brakeBtn;
-    this.rollBtn = rollBtn;
-    this.onBarrelRoll = onBarrelRoll;
+    this.warpBtn = warpBtn;
+    this.rollLeftBtn = rollLeftBtn;
+    this.rollRightBtn = rollRightBtn;
     this.onHangarDrag = onHangarDrag;
     this.onAllStop = onAllStop;
     this.onWheelZoom = onWheelZoom;
@@ -62,9 +64,12 @@ export class InputManager {
     this.stickX = 0;
     this.stickY = 0;
 
-    // Touch action buttons state
+    // Touch action buttons state (roll buttons are held like Q/E, warp like Shift)
     this.touchBoost = false;
     this.touchBrake = false;
+    this.touchWarp = false;
+    this.touchRollLeft = false;
+    this.touchRollRight = false;
 
     // Direct canvas drag steering (works with mouse OR touch!)
     this.dragPointerId = null;
@@ -124,8 +129,7 @@ export class InputManager {
     this.flightActive = active;
     if (!active) {
       this._resetStick();
-      this.touchBoost = false;
-      this.touchBrake = false;
+      this._resetTouchButtons();
       this.dragX = 0;
       this.dragY = 0;
       this.releaseMouseCapture();
@@ -177,8 +181,7 @@ export class InputManager {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this._resetStick();
-      this.touchBoost = false;
-      this.touchBrake = false;
+      this._resetTouchButtons();
     });
   }
 
@@ -261,6 +264,14 @@ export class InputManager {
     }
   }
 
+  _resetTouchButtons() {
+    this.touchBoost = false;
+    this.touchBrake = false;
+    this.touchWarp = false;
+    this.touchRollLeft = false;
+    this.touchRollRight = false;
+  }
+
   _bindTouchButtons() {
     const bindHold = (el, onChange) => {
       if (!el) return;
@@ -292,22 +303,15 @@ export class InputManager {
     bindHold(this.brakeBtn, (v) => {
       this.touchBrake = v;
     });
-
-    if (this.rollBtn) {
-      let rollToggleDir = 1;
-      this.rollBtn.addEventListener('pointerdown', (e) => {
-        if (!this.flightActive) return;
-        e.preventDefault();
-        e.stopPropagation();
-        this.rollBtn.classList.add('pressed');
-        const dir = Math.abs(this.stickX) > 0.15 ? Math.sign(this.stickX) : rollToggleDir;
-        rollToggleDir *= -1;
-        this.onBarrelRoll?.(dir);
-      });
-      const release = () => this.rollBtn.classList.remove('pressed');
-      this.rollBtn.addEventListener('pointerup', release);
-      this.rollBtn.addEventListener('pointercancel', release);
-    }
+    bindHold(this.warpBtn, (v) => {
+      this.touchWarp = v;
+    });
+    bindHold(this.rollLeftBtn, (v) => {
+      this.touchRollLeft = v;
+    });
+    bindHold(this.rollRightBtn, (v) => {
+      this.touchRollRight = v;
+    });
   }
 
   _bindCanvasDrag() {
@@ -381,9 +385,11 @@ export class InputManager {
       axis(KEYS_THROTTLE_DOWN, KEYS_THROTTLE_UP) + (this.touchBoost ? 1 : 0) - (this.touchBrake ? 1 : 0)
     );
     const strafe = axis(KEYS_STRAFE_LEFT, KEYS_STRAFE_RIGHT);
-    // +1 = E (roll right / clockwise), -1 = Q (roll left)
-    const roll = axis(KEYS_ROLL_LEFT, KEYS_ROLL_RIGHT);
-    const hyperspeed = KEYS_HYPERSPEED.some((k) => this.keys.has(k));
+    // +1 = E / touch Roll R (roll right / clockwise), -1 = Q / touch Roll L (roll left)
+    const roll = clamp1(
+      axis(KEYS_ROLL_LEFT, KEYS_ROLL_RIGHT) + (this.touchRollRight ? 1 : 0) - (this.touchRollLeft ? 1 : 0)
+    );
+    const hyperspeed = this.touchWarp || KEYS_HYPERSPEED.some((k) => this.keys.has(k));
 
     return { steerX, steerY, throttle, strafe, roll, hyperspeed };
   }
