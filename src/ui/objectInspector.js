@@ -20,7 +20,7 @@ const MAX_VISIBLE_GATES = 2;
 const MAX_GATE_RANGE = 1100;
 const MAX_DERELICT_RANGE = 1400;
 const RIGHT_FLIP_MARGIN = 210;
-const FRUSTUM_FAR_PLANE = 4; // THREE.Frustum plane order: right, left, bottom, top, far, near
+const MARKER_EDGE_MARGIN = 24; // px — markers whose anchor is closer to the screen edge are hidden
 
 const CELESTIAL_META = {
   'aurelia-prime': { name: 'Aurelia Prime', subtitle: 'Ice Giant' },
@@ -72,6 +72,31 @@ function rayHitsSphere(origin, dir, center, radius) {
   return b * b - c >= 0;
 }
 
+/**
+ * True when any celestial body (other than `self`) sits between the camera and `target`,
+ * e.g. Thalassa passing behind Aurelia, or a relay ring hidden behind a moon. Markers for
+ * hidden objects only confuse the view, so they're dropped.
+ */
+const _occDir = new THREE.Vector3();
+const _occOc = new THREE.Vector3();
+function isHiddenBehindBody(camPos, target, bodies, self = null) {
+  _occDir.subVectors(target, camPos);
+  const dist = _occDir.length();
+  if (dist < 1e-6) return false;
+  _occDir.multiplyScalar(1 / dist);
+  for (const body of bodies) {
+    if (body === self) continue;
+    _occOc.subVectors(camPos, body.group.position);
+    const b = _occOc.dot(_occDir);
+    const c = _occOc.lengthSq() - body.radius * body.radius;
+    const disc = b * b - c;
+    if (disc < 0) continue;
+    const tNear = -b - Math.sqrt(disc);
+    if (tNear > 0 && tNear < dist) return true;
+  }
+  return false;
+}
+
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
@@ -97,14 +122,10 @@ export function createObjectInspector({
   let visible = false;
 
   // Reusable scratch math (zero per-frame GC)
-  const _frustum = new THREE.Frustum();
-  const _projScreenMat = new THREE.Matrix4();
-  const _sphere = new THREE.Sphere();
   const _camForward = new THREE.Vector3();
   const _sunDir = new THREE.Vector3();
   const _v1 = new THREE.Vector3();
   const _v2 = new THREE.Vector3();
-  const _v3 = new THREE.Vector3();
   const _proj = new THREE.Vector3();
 
   // Pooled marker DOM elements keyed by contact id
@@ -212,64 +233,17 @@ export function createObjectInspector({
   }
 
   /**
-   * Projects a celestial body's center onto screen pixels.
-   * For colossal close-orbit planets whose center lies far off-screen (e.g. Aurelia Prime),
-   * falls back to spherical-cone projection onto the planet's visible illuminated face.
+   * Screen position of a celestial body's marker: its true centre only. A planet filling the
+   * view shows its name once you turn toward its middle, rather than the marker sliding along
+   * whatever part of the face you happen to be looking at. Off-screen or hidden centre → null.
    */
-  function projectCelestial(celestial, camera, viewW, viewH) {
-    const center = celestial.group.position;
-    const radius = celestial.radius;
-    const boundRadius = radius * (celestial.spec.hasRings ? 1.35 : 1.04);
-
-    _sphere.center.copy(center);
-    _sphere.radius = boundRadius;
-    if (!_frustum.intersectsSphere(_sphere)) return null;
-
-    const camPos = camera.position;
-    const toCenter = _v1.subVectors(center, camPos);
-    const dist = toCenter.length();
-    const angR = Math.asin(Math.min(0.998, radius / Math.max(dist, radius + 1)));
-
-    const centerProj = projectPoint(center, camera, viewW, viewH);
-    if (
-      centerProj &&
-      Math.abs(centerProj.ndcX) < 0.9 &&
-      Math.abs(centerProj.ndcY) < 0.9 &&
-      angR < 0.36
-    ) {
-      return { x: centerProj.x, y: centerProj.y };
-    }
-
-    // Colossal low-orbit world whose center is outside the screen: anchor on its visible face
-    const dirC = toCenter.multiplyScalar(1 / Math.max(dist, 1e-4));
-    const cosTheta = clamp(dirC.dot(_camForward), -1, 1);
-    const theta = Math.acos(cosTheta);
-
-    let rayDir;
-    if (theta <= angR * 0.92) {
-      rayDir = _v2.copy(_camForward);
-    } else {
-      const perp = _v2.copy(_camForward).addScaledVector(dirC, -cosTheta);
-      const perpLen = perp.length();
-      if (perpLen < 1e-5) return null;
-      perp.multiplyScalar(1 / perpLen);
-
-      const insetAngle = angR * 0.82;
-      rayDir = perp
-        .multiplyScalar(Math.sin(insetAngle))
-        .addScaledVector(dirC, Math.cos(insetAngle))
-        .normalize();
-    }
-
-    const sampleWorld = _v3.copy(camPos).addScaledVector(rayDir, 1000);
-    const pt = projectPoint(sampleWorld, camera, viewW, viewH);
+  function projectCelestial(celestial, camera, viewW, viewH, bodies) {
+    const pt = projectPoint(celestial.group.position, camera, viewW, viewH);
     if (!pt) return null;
-    if (pt.x < -36 || pt.x > viewW + 36 || pt.y < -36 || pt.y > viewH + 36) return null;
-
-    return {
-      x: clamp(pt.x, 40, viewW - 40),
-      y: clamp(pt.y, 40, viewH - 120)
-    };
+    if (pt.x < MARKER_EDGE_MARGIN || pt.x > viewW - MARKER_EDGE_MARGIN) return null;
+    if (pt.y < MARKER_EDGE_MARGIN || pt.y > viewH - MARKER_EDGE_MARGIN) return null;
+    if (isHiddenBehindBody(camera.position, celestial.group.position, bodies, celestial)) return null;
+    return pt;
   }
 
   function update({ camera, environment, sector, shipPosition }) {
@@ -281,10 +255,6 @@ export function createObjectInspector({
     if (viewW <= 0 || viewH <= 0) return;
 
     camera.updateMatrixWorld();
-    _projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    _frustum.setFromProjectionMatrix(_projScreenMat);
-    // Disable the far plane (index 4) for the same reason — side planes still cull off-screen bodies
-    _frustum.planes[FRUSTUM_FAR_PLANE].constant = Number.MAX_VALUE;
     camera.getWorldDirection(_camForward);
 
     const contacts = [];
@@ -331,7 +301,7 @@ export function createObjectInspector({
 
     // 2. Planets & Moons
     for (const c of environment.celestials) {
-      const pt = projectCelestial(c, camera, viewW, viewH);
+      const pt = projectCelestial(c, camera, viewW, viewH, environment.celestials);
       if (!pt) continue;
 
       const info = getCelestialInfo(c.spec);
@@ -357,7 +327,9 @@ export function createObjectInspector({
       const dist = shipPosition.distanceTo(wreck.position);
       if (dist > MAX_DERELICT_RANGE) continue;
       const pt = projectPoint(wreck.position, camera, viewW, viewH);
-      if (!pt || pt.x < 24 || pt.x > viewW - 24 || pt.y < 24 || pt.y > viewH - 24) continue;
+      if (!pt || pt.x < MARKER_EDGE_MARGIN || pt.x > viewW - MARKER_EDGE_MARGIN) continue;
+      if (pt.y < MARKER_EDGE_MARGIN || pt.y > viewH - MARKER_EDGE_MARGIN) continue;
+      if (isHiddenBehindBody(camera.position, wreck.position, environment.celestials)) continue;
 
       contacts.push({
         id: `derelict_${sector.id}_${i}`,
@@ -377,7 +349,9 @@ export function createObjectInspector({
       const dist = shipPosition.distanceTo(gate.group.position);
       if (dist > MAX_GATE_RANGE) continue;
       const pt = projectPoint(gate.group.position, camera, viewW, viewH);
-      if (!pt || pt.x < 24 || pt.x > viewW - 24 || pt.y < 24 || pt.y > viewH - 24) continue;
+      if (!pt || pt.x < MARKER_EDGE_MARGIN || pt.x > viewW - MARKER_EDGE_MARGIN) continue;
+      if (pt.y < MARKER_EDGE_MARGIN || pt.y > viewH - MARKER_EDGE_MARGIN) continue;
+      if (isHiddenBehindBody(camera.position, gate.group.position, environment.celestials)) continue;
       visibleGates.push({ idx: i, dist, pt });
     }
     visibleGates.sort((a, b) => a.dist - b.dist);

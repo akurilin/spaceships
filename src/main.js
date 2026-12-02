@@ -349,6 +349,13 @@ function resetHyperspeed() {
 const _tmpWorldPos = new THREE.Vector3();
 const _tmpAftDir = new THREE.Vector3();
 const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
+const _cruiseInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
+// Steering authority while warping, so the ship commits to the heading you lined up instead
+// of allowing last-second sideways swings:
+//   regular flight 100% → mini-warp 50% (eases in with hyperState.level, e.g. lapping a planet)
+//                       → interplanetary cruise 25% (eases in with hyperState.cruise)
+const MINI_WARP_STEER_SCALE = 0.5;
+const INTERPLANETARY_STEER_SCALE = 0.25;
 
 function armWarpArrival() {
   resetHyperspeed();
@@ -1994,6 +2001,17 @@ function animate() {
     if (hyperEvents.released) sound.playHyperspeedRelease(HYPERSPEED_DROP_TIME);
     // Drone pitches up & swells further during interplanetary cruise
     sound.updateHyperspeed(hyperState.level + hyperState.cruise * INTERPLANETARY_DRONE_BOOST);
+
+    const warpSteerScale = THREE.MathUtils.lerp(1, MINI_WARP_STEER_SCALE, hyperState.level);
+    const steerScale = THREE.MathUtils.lerp(warpSteerScale, INTERPLANETARY_STEER_SCALE, hyperState.cruise);
+    if (steerScale < 1) {
+      _cruiseInput.steerX = flightInput.steerX * steerScale;
+      _cruiseInput.steerY = flightInput.steerY * steerScale;
+      _cruiseInput.throttle = flightInput.throttle;
+      _cruiseInput.strafe = flightInput.strafe;
+      _cruiseInput.roll = flightInput.roll;
+      flightInput = _cruiseInput;
+    }
 
     environment.update(dt, flight.position);
     const activeCollider = activeShip.getActiveCollider();
