@@ -1955,12 +1955,505 @@ function createClassicPlanet(
   };
 }
 
+const JUPITER_SHADER_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec3 vLocalDir;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+
+  uniform float uTime;
+  uniform vec3 uSunDir;
+  uniform vec3 uAtmoColor;
+
+  const float PI = 3.14159265359;
+
+  // Modern fract-based hash replacing legacy sin-hash (which breaks across modern GPUs)
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  float rand(vec2 co, float seed) {
+    return hash12(co + seed);
+  }
+
+  vec3 makeJupiter(vec2 uv) {
+    float time = uTime;
+    float timeScale = 0.5;
+    vec2 zoom = vec2(20.0, 5.5);
+    vec2 offset = vec2(2.0, 1.0);
+
+    vec2 point = uv * zoom + offset;
+    float a_x = 0.2;
+    float a_y = 0.3;
+
+    for (int i = 1; i < 10; i++) {
+      float float_i = float(i);
+      point.x += a_x * sin(float_i * point.y + time * timeScale);
+      point.y += a_y * cos(float_i * point.x + time * 0.2);
+    }
+
+    float r = cos(point.x + point.y + 2.0) * 0.5 + 0.5;
+    float g = sin(point.x + point.y + 2.2) * 0.5 + 0.5;
+    float b = (sin(point.x + point.y + 1.0) + cos(point.x + point.y + 1.5)) * 0.5 + 0.5;
+
+    vec3 col = vec3(r, g, b);
+    col += vec3(0.5);
+
+    return col;
+  }
+
+  void main() {
+    vec3 dir = normalize(vLocalDir);
+    vec3 n = normalize(vWorldNormal);
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 l = normalize(uSunDir);
+
+    // Map 3D sphere direction to swapped (lat, lon) UV so point.y wraps by exact 2*PI (zero longitude seam)
+    float lat = asin(clamp(dir.y, -1.0, 1.0)) / PI + 0.5;
+    float lon = atan(dir.z, dir.x);
+    vec2 sphereUv = vec2(lat, (lon + PI) / 5.5);
+
+    vec3 surfaceColor = makeJupiter(sphereUv);
+    // Smoothly blend into a singularity-free polar cap near |lat| -> 1
+    float poleBlend = smoothstep(0.86, 0.99, abs(dir.y));
+    if (poleBlend > 0.001) {
+      vec2 poleUv = vec2(lat, (dir.x * 1.15 + dir.z * 1.15) / 5.5);
+      surfaceColor = mix(surfaceColor, makeJupiter(poleUv), poleBlend);
+    }
+
+    // 3D spherical lighting & atmosphere inspired by the original Shadertoy shader
+    float ndl = dot(n, l);
+    float litCoord = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+    float light = 0.04 + 0.96 * pow(litCoord, 2.0 * (cos(uTime * 0.1 + 1.0) * 0.25 + 1.35));
+    float lightAtmosphere = pow(litCoord, 2.0);
+    float latShade = mix(0.62, 1.12, lat);
+
+    vec3 litSurface = surfaceColor * light * latShade * 0.68;
+
+    // Spherical limb distance matches 2D dis/radius exactly from every viewing angle
+    float ndv = max(dot(n, v), 0.0);
+    float limbDist = sqrt(max(1.0 - ndv * ndv, 0.0));
+    float fresnelIntensity = pow(limbDist, 3.0);
+
+    vec3 fresnel = mix(litSurface, uAtmoColor, clamp(fresnelIntensity * lightAtmosphere, 0.0, 1.0));
+    // Subtle dithering via modern fract hash12 to prevent 8-bit terminator banding
+    float dither = (rand(gl_FragCoord.xy, 0.0) - 0.5) / 255.0;
+
+    gl_FragColor = vec4(max(fresnel + dither, 0.0), 1.0);
+  }
+`;
+
+/**
+ * Animated procedural gas-giant shader planet (domain-warped trigonometric bands + warm
+ * Fresnel atmospheric rim & outer glow shell) for the Planets & Moons shader lab.
+ */
+function createJupiterShaderPlanet(cfg, sunDirVec) {
+  const group = new THREE.Group();
+  const atmoColor = new THREE.Color(cfg.atmoColor || '#b39980'); // vec3(0.7, 0.6, 0.5)
+
+  const surfaceUniforms = {
+    uTime: { value: cfg.initialTime ?? 0 },
+    uSunDir: { value: sunDirVec.clone().normalize() },
+    uAtmoColor: { value: atmoColor }
+  };
+
+  const geo = new THREE.SphereGeometry(cfg.radius, 64, 48);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: surfaceUniforms,
+    vertexShader: CLASSIC_RUNTIME_VERT,
+    fragmentShader: JUPITER_SHADER_FRAG,
+    fog: false
+  });
+  const planet = new THREE.Mesh(geo, mat);
+  group.add(planet);
+
+  // Outer warm atmospheric glow matching the shader's pow(outer, 2.8) falloff
+  const haloGeo = new THREE.SphereGeometry(cfg.radius * 1.15, 48, 36);
+  const haloUniforms = {
+    uColor: { value: atmoColor.clone() },
+    uSunDir: { value: sunDirVec.clone().normalize() },
+    uPlanetCenter: { value: new THREE.Vector3(...(cfg.position || [0, 0, 0])) },
+    uPlanetRadius: { value: cfg.radius }
+  };
+  const haloMat = new THREE.ShaderMaterial({
+    uniforms: haloUniforms,
+    vertexShader: /* glsl */ `
+      varying vec3 vNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      varying vec3 vNormal;
+      varying vec3 vWorldPos;
+      uniform vec3 uColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uPlanetCenter;
+      uniform float uPlanetRadius;
+      void main() {
+        vec3 rd = normalize(vWorldPos - cameraPosition);
+        vec3 oc = (cameraPosition - uPlanetCenter) / max(uPlanetRadius, 1.0);
+        float b = dot(oc, rd);
+        if (b >= 0.0 || length(cross(oc, rd)) < 0.997) discard;
+
+        vec3 n = normalize(vNormal);
+        vec3 v = -rd;
+        float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+        float rim = smoothstep(0.0, 0.50, ndv);
+        float glow = pow(rim, 2.8);
+        float sunSide = smoothstep(-0.35, 0.65, dot(n, normalize(uSunDir)));
+        float alpha = clamp(glow * (0.20 + 0.65 * sunSide), 0.0, 0.85);
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    fog: false
+  });
+  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+  group.add(haloMesh);
+
+  const lod = makeLodSwitcher(group);
+  lod.add(planet);
+  lod.add(haloMesh);
+
+  return {
+    group,
+    planet,
+    ringInfo: null,
+    isBaked: false,
+    rebake() {},
+    setLod: (tier) => lod.set(tier),
+    get textureDetail() {
+      return TEXTURE_DETAIL.HIGH;
+    },
+    setTextureDetail() {},
+    dispose() {
+      lod.dispose();
+    },
+    update(dt, worldPos, animDt = dt) {
+      if (worldPos) {
+        haloUniforms.uPlanetCenter.value.copy(worldPos);
+      }
+      surfaceUniforms.uTime.value += animDt * (cfg.shaderSpeed ?? 0.1);
+      planet.rotation.y += dt * (cfg.rotationSpeed ?? 0.008);
+    }
+  };
+}
+
+let _cachedBlackHoleNoise3D = null;
+
+/**
+ * Generates a tileable 32³ smooth 3D grey-noise volume texture (matching Shadertoy's iChannel2
+ * 3D noise volume) once and caches it across black hole instances.
+ */
+function getBlackHoleNoise3DTexture() {
+  if (_cachedBlackHoleNoise3D) return _cachedBlackHoleNoise3D;
+  const size = 32;
+  const data = new Uint8Array(size * size * size);
+  let s = 1337901;
+  for (let i = 0; i < data.length; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    data[i] = (s >>> 24) & 0xff;
+  }
+  const tex = new THREE.Data3DTexture(data, size, size, size);
+  tex.format = THREE.RedFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.wrapR = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  _cachedBlackHoleNoise3D = tex;
+  return tex;
+}
+
+const BLACK_HOLE_VERT = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vCenter;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vCenter = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+// Relativistic raymarched black hole with volumetric accretion disc (inspired by Matthew K. Wilson)
+const BLACK_HOLE_FRAG = /* glsl */ `
+  precision highp float;
+  precision highp sampler3D;
+
+  #define PI 3.14159265
+  #ifndef BH_MAX_ITER
+  #define BH_MAX_ITER 200
+  #endif
+  #define BH_RADIUS 1.0
+  #define BH_DISC_RADIUS 8.0
+  #define BH_BOUND_RADIUS 8.5
+
+  varying vec3 vWorldPos;
+  varying vec3 vCenter;
+
+  uniform sampler3D uNoiseTex;
+  uniform float uCoreRadius;
+  uniform float uTime;
+  uniform vec3 uSunPos;
+  uniform float uIntensity;
+  uniform float uRollAngle;
+  uniform float uPitchAngle;
+
+  // Modern fract-based hash for subtle lensed background star glints
+  float bhHash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  vec2 getPolarUV(vec3 pos) {
+    float dist = length(pos.xz);
+    float u = atan(pos.z, pos.x) / (2.0 * PI) + 0.5;
+    float v = (dist - BH_RADIUS) / (BH_DISC_RADIUS - BH_RADIUS);
+    return vec2(u, v);
+  }
+
+  float getCloudDensity(vec3 pos) {
+    float absY = abs(pos.y);
+    if (absY >= 0.32) return 0.0;
+    float dist = length(pos.xz);
+    if (dist < BH_RADIUS || dist > BH_DISC_RADIUS) return 0.0;
+
+    const vec3 scale = vec3(4.0, 2.0, 4.0);
+    vec2 uv = getPolarUV(pos);
+
+    float speed = 0.04;
+    float angle = speed * uTime + (1.0 - uv.y);
+
+    vec3 samplePos = vec3(uv.x + angle, (pos.y + 0.3) / 0.6, uv.y);
+
+    float noise = texture(uNoiseTex, samplePos * scale).r +
+      texture(uNoiseTex, samplePos * scale * 0.5).r +
+      texture(uNoiseTex, samplePos * scale * 0.25).r;
+    float heightGradient = 1.0 - smoothstep(0.0, 0.3, absY);
+
+    return noise * heightGradient * (1.0 - smoothstep(BH_DISC_RADIUS * 0.25, BH_DISC_RADIUS, dist));
+  }
+
+  vec3 getColor(vec3 pos) {
+    float dist = length(pos.xz);
+    vec3 centralColor = vec3(1.0, 1.0, 1.0);
+    vec3 middleColor = vec3(0.9, 0.7, 0.7);
+    vec3 edgeColor = vec3(0.1, 0.1, 0.5);
+    float ratio = clamp((dist - BH_RADIUS) / BH_DISC_RADIUS, 0.0, 1.0);
+    if (ratio < 0.5) {
+      return mix(centralColor, middleColor, ratio * 2.0) * mix(uIntensity, 0.0, ratio);
+    } else {
+      return mix(middleColor, edgeColor, (ratio - 0.5) * 2.0) * mix(uIntensity, 0.0, ratio);
+    }
+  }
+
+  vec3 getLighting(vec3 pos) {
+    vec3 o = pos;
+    vec3 d = normalize(uSunPos - pos);
+
+    float s = 0.1;
+    vec3 color = getColor(pos);
+    for (int it = 0; it < 2; it++) {
+      o += d * s;
+      float density = getCloudDensity(o);
+      color *= exp(-density * s);
+    }
+
+    return color;
+  }
+
+  void main() {
+    // Build a camera-facing orthonormal frame with fixed iconic grazing pitch & diagonal roll
+    // so the black hole always presents its signature edge-on lensed silhouette from any angle.
+    vec3 toCam = cameraPosition - vCenter;
+    float camDist = max(length(toCam), 1e-4);
+    vec3 fwd = toCam / camDist;
+    vec3 worldUp = abs(fwd.y) < 0.995 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    vec3 right = normalize(cross(worldUp, fwd));
+    vec3 up = cross(fwd, right);
+
+    float cr = cos(uRollAngle);
+    float sr = sin(uRollAngle);
+    vec3 bx = right * cr + up * sr;
+    vec3 uTilted = -right * sr + up * cr;
+
+    float cp = cos(uPitchAngle);
+    float sp = sin(uPitchAngle);
+    vec3 by = uTilted * cp + fwd * sp;
+    vec3 bz = -uTilted * sp + fwd * cp;
+
+    vec3 fragDelta = vWorldPos - vCenter;
+    vec3 camLocal = vec3(0.0, sp, cp) * (camDist / uCoreRadius);
+    vec3 fragLocal = vec3(dot(fragDelta, bx), dot(fragDelta, by), dot(fragDelta, bz)) / uCoreRadius;
+    vec3 rd = normalize(fragLocal - camLocal);
+
+    // Intersect bounding sphere in normalized black-hole units (RADIUS = 1, DISC_RADIUS = 8)
+    float b = dot(camLocal, rd);
+    float c = dot(camLocal, camLocal) - BH_BOUND_RADIUS * BH_BOUND_RADIUS;
+    float h = b * b - c;
+    if (h < 0.0) discard;
+
+    float sqrtH = sqrt(h);
+    float tEnter = max(0.0, -b - sqrtH);
+    float tExit = -b + sqrtH;
+    if (tExit <= 0.0) discard;
+
+    vec3 o = camLocal + rd * tEnter;
+    vec3 d = rd;
+
+    float dist = length(o);
+    float t = 1.0;
+    vec3 color = vec3(0.0);
+
+    for (int it = 0; it < BH_MAX_ITER; it++) {
+      dist = length(o);
+      if (dist <= BH_RADIUS) break;
+      if (dist > BH_BOUND_RADIUS + 0.35 && dot(o, d) > 0.0) break;
+
+      float s = clamp(0.2 * (dist - BH_RADIUS), 0.015, 0.095);
+
+      // Relativistic geodesic light bending around the black hole
+      vec3 O = o / dist;
+      vec3 A = -BH_RADIUS / (dist * dist * dist) * (O - 3.0 * dot(d, O) * d);
+      d = normalize(d + A * s);
+      o += d * s;
+
+      float density = getCloudDensity(o);
+      if (density > 0.01) {
+        vec3 currColor = getLighting(o);
+        color += currColor * density * s * t;
+        t *= exp(-density * s);
+        if (t < 0.05) break;
+      }
+    }
+
+    if (dist <= BH_RADIUS) {
+      // Captured by the event horizon: pitch-black core occluded behind any foreground disc emission
+      gl_FragColor = vec4(color, 1.0);
+      return;
+    }
+
+    // Subtle Einstein-ring lensed pinpoint star glints on strongly bent rays near the photon sphere
+    float bend = length(d - rd);
+    if (bend > 0.14) {
+      vec2 skyUv = vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5);
+      vec2 cell = floor(skyUv * vec2(260.0, 130.0));
+      float starRoll = bhHash12(cell);
+      if (starRoll > 0.992) {
+        vec2 cellF = fract(skyUv * vec2(260.0, 130.0)) - 0.5;
+        float star = smoothstep(0.35, 0.0, length(cellF)) * smoothstep(0.14, 0.55, bend);
+        color += vec3(0.92, 0.94, 1.0) * star * 1.15 * t;
+      }
+    }
+
+    float alpha = clamp(1.0 - t, 0.0, 1.0);
+    if (alpha < 0.002 && dot(color, color) < 1e-6) discard;
+    gl_FragColor = vec4(color, alpha);
+  }
+`;
+
+/**
+ * Relativistic raymarched black hole with glowing volumetric accretion disc and gravitational
+ * lensing (BackSide bounding sphere rendered with premultiplied transmittance compositing).
+ * Always orients its grazing disc plane relative to the viewer so the lensed silhouette stays
+ * crisp from every approach angle.
+ */
+function createBlackHolePlanet(cfg, _sunDirVec, { isMobile = false } = {}) {
+  const group = new THREE.Group();
+  // cfg.radius represents the visual footprint radius (~DISC_RADIUS in local normalized units)
+  const boundScale = 8.5;
+  const coreRadius = (cfg.radius || 28) / boundScale;
+  const boundRadius = coreRadius * boundScale;
+
+  const noiseTex = getBlackHoleNoise3DTexture();
+
+  const uniforms = {
+    uNoiseTex: { value: noiseTex },
+    uCoreRadius: { value: coreRadius },
+    uTime: { value: cfg.initialTime ?? 12.0 },
+    uSunPos: { value: new THREE.Vector3(100.0, 100.0, 100.0) },
+    uIntensity: { value: cfg.intensity ?? 2.0 },
+    // Negative roll tilts left wing up & right wing down (~20°); slight pitch (~2.6°) gives
+    // a razor-thin edge-on crossing belt with prominent upper & lower gravitational lensing arches
+    uRollAngle: { value: cfg.rollAngle ?? -0.35 },
+    uPitchAngle: { value: cfg.pitchAngle ?? 0.045 }
+  };
+
+  const geo = new THREE.SphereGeometry(boundRadius, 48, 36);
+  const mat = new THREE.ShaderMaterial({
+    defines: {
+      BH_MAX_ITER: isMobile ? 130 : 200
+    },
+    uniforms,
+    vertexShader: BLACK_HOLE_VERT,
+    fragmentShader: BLACK_HOLE_FRAG,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    // Premultiplied emission + transmittance absorption: src.rgb * 1 + dst.rgb * (1 - src.a)
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    fog: false
+  });
+
+  const planet = new THREE.Mesh(geo, mat);
+  planet.renderOrder = 4;
+  group.add(planet);
+
+  const lod = makeLodSwitcher(group);
+  lod.add(planet);
+
+  return {
+    group,
+    planet,
+    ringInfo: null,
+    isBaked: false,
+    rebake() {},
+    setLod: (tier) => lod.set(tier),
+    get textureDetail() {
+      return TEXTURE_DETAIL.HIGH;
+    },
+    setTextureDetail() {},
+    dispose() {
+      lod.dispose();
+    },
+    update(dt, _worldPos, animDt = dt) {
+      uniforms.uTime.value += animDt;
+    }
+  };
+}
+
 /**
  * Factory creating any celestial body defined in a Map's `celestials` array.
  */
 export function createCelestialBody(cfg, sunDirVec, options = {}) {
   if (cfg.shaderStyle === 'colossal-atmo') {
     return createColossalAtmoPlanet(cfg, sunDirVec, options);
+  }
+  if (cfg.shaderStyle === 'jupiter-shader') {
+    return createJupiterShaderPlanet(cfg, sunDirVec, options);
+  }
+  if (cfg.shaderStyle === 'black-hole') {
+    return createBlackHolePlanet(cfg, sunDirVec, options);
   }
   return createClassicPlanet(cfg, sunDirVec, options);
 }

@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DRIFT ringed planet icon">
+  <defs>
+    <!-- Planet base surface under cloud swirls -->
+    <radialGradient id="planet-base" cx="28%" cy="34%" r="76%" fx="20%" fy="28%">
+      <stop offset="0%" stop-color="#fdf0ff" />
+      <stop offset="22%" stop-color="#e472cf" />
+      <stop offset="46%" stop-color="#a8328a" />
+      <stop offset="72%" stop-color="#3c104f" />
+      <stop offset="100%" stop-color="#090311" />
+    </radialGradient>
+
+    <!-- Atmospheric cloud swirl gradients -->
+    <linearGradient id="band-coral" x1="0%" y1="0%" x2="100%" y2="15%">
+      <stop offset="0%" stop-color="#ffdaf0" stop-opacity="0.95" />
+      <stop offset="30%" stop-color="#f67294" stop-opacity="0.92" />
+      <stop offset="65%" stop-color="#9e2a7c" stop-opacity="0.58" />
+      <stop offset="100%" stop-color="#280938" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="band-lavender" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+      <stop offset="32%" stop-color="#dc9cff" stop-opacity="0.76" />
+      <stop offset="68%" stop-color="#7c2fa0" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#190628" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="band-rose" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffb8cf" stop-opacity="0.88" />
+      <stop offset="42%" stop-color="#d4459c" stop-opacity="0.78" />
+      <stop offset="85%" stop-color="#471359" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#140520" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Dramatic crescent night-side shadow terminator (light from left/upper-left) -->
+    <radialGradient id="planet-shadow" cx="73%" cy="46%" r="65%" fx="79%" fy="44%">
+      <stop offset="0%" stop-color="#050209" stop-opacity="0.98" />
+      <stop offset="46%" stop-color="#090311" stop-opacity="0.96" />
+      <stop offset="68%" stop-color="#190728" stop-opacity="0.74" />
+      <stop offset="84%" stop-color="#4e165f" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#4e165f" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle luminous Fresnel rim glow around entire sphere (keeps dark side crisp on dark tabs) -->
+    <radialGradient id="planet-rim" cx="50%" cy="50%" r="50%">
+      <stop offset="80%" stop-color="#c85cc4" stop-opacity="0" />
+      <stop offset="93%" stop-color="#b854bd" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#f49ee8" stop-opacity="0.76" />
+    </radialGradient>
+
+    <!-- Bright crescent edge highlight on left limb -->
+    <radialGradient id="crescent-glow" cx="13%" cy="38%" r="50%">
+      <stop offset="0%" stop-color="#fff6ff" stop-opacity="0.95" />
+      <stop offset="30%" stop-color="#f6a8e8" stop-opacity="0.44" />
+      <stop offset="68%" stop-color="#c9469f" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Seamless ring gradients: luminous coral-peach/rose/lavender on lit left & front, deeper plum on shadowed right -->
+    <linearGradient id="ring-main-grad" x1="-35" y1="8" x2="35" y2="-8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff9a80" />
+      <stop offset="24%" stop-color="#f26098" />
+      <stop offset="48%" stop-color="#a864f2" />
+      <stop offset="70%" stop-color="#e86a8c" />
+      <stop offset="88%" stop-color="#8b346f" />
+      <stop offset="100%" stop-color="#5c2155" />
+    </linearGradient>
+
+    <linearGradient id="ring-highlight-grad" x1="-32" y1="8" x2="32" y2="-8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffd4c2" />
+      <stop offset="28%" stop-color="#ff90b8" />
+      <stop offset="56%" stop-color="#cea6ff" />
+      <stop offset="82%" stop-color="#d86896" />
+      <stop offset="100%" stop-color="#7a326d" />
+    </linearGradient>
+
+    <linearGradient id="ring-outer-grad" x1="-36" y1="5" x2="36" y2="-5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff8c7e" />
+      <stop offset="28%" stop-color="#de5296" />
+      <stop offset="55%" stop-color="#965ce2" />
+      <stop offset="80%" stop-color="#b84880" />
+      <stop offset="100%" stop-color="#5a2155" />
+    </linearGradient>
+
+    <linearGradient id="ring-inner-grad" x1="-23" y1="4" x2="23" y2="-4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d86a8e" stop-opacity="0.72" />
+      <stop offset="48%" stop-color="#8b4cb8" stop-opacity="0.58" />
+      <stop offset="100%" stop-color="#5a2154" stop-opacity="0.48" />
+    </linearGradient>
+
+    <!-- Clip paths -->
+    <clipPath id="sphere-clip">
+      <circle cx="32" cy="32" r="17.2" />
+    </clipPath>
+
+    <!-- Non-overlapping split along ring centerline so left/right tips have zero alpha seams -->
+    <clipPath id="ring-back-clip">
+      <rect x="-40" y="-20" width="80" height="20.05" />
+    </clipPath>
+
+    <clipPath id="ring-front-clip">
+      <rect x="-40" y="0" width="80" height="20" />
+    </clipPath>
+  </defs>
+
+  <!-- 1. BACK HALF OF RINGS (passes behind planet sphere) -->
+  <g transform="translate(32 32) rotate(-35)">
+    <g clip-path="url(#ring-back-clip)">
+      <!-- Outer faint rim -->
+      <ellipse cx="0" cy="0" rx="34.8" ry="11.6" fill="none" stroke="url(#ring-outer-grad)" stroke-width="0.95" opacity="0.86" />
+      <!-- Outer A-ring -->
+      <ellipse cx="0" cy="0" rx="32.2" ry="10.7" fill="none" stroke="url(#ring-outer-grad)" stroke-width="2.25" />
+      <!-- Main B-ring -->
+      <ellipse cx="0" cy="0" rx="26.6" ry="8.85" fill="none" stroke="url(#ring-main-grad)" stroke-width="3.9" />
+      <!-- Bright inner shimmer stripe -->
+      <ellipse cx="0" cy="0" rx="25.6" ry="8.5" fill="none" stroke="url(#ring-highlight-grad)" stroke-width="1.15" />
+      <!-- Fine dark division inside B-ring -->
+      <ellipse cx="0" cy="0" rx="27.85" ry="9.25" fill="none" stroke="#140620" stroke-width="0.65" opacity="0.72" />
+      <!-- Inner dusky C-ring -->
+      <ellipse cx="0" cy="0" rx="22.1" ry="7.35" fill="none" stroke="url(#ring-inner-grad)" stroke-width="1.4" />
+    </g>
+  </g>
+
+  <!-- 2. PLANET SPHERE -->
+  <g clip-path="url(#sphere-clip)">
+    <!-- Base luminous sphere -->
+    <circle cx="32" cy="32" r="17.3" fill="url(#planet-base)" />
+
+    <!-- Swirling gas-giant atmospheric bands (aligned to planet tilt) -->
+    <g transform="translate(32 32) rotate(-35)">
+      <path d="M -21,-11 C -13,-13 -5,-8.5 5,-10.5 C 12,-12 17,-9.5 21,-10.5 L 21,-5.8 C 14,-4.8 6,-7.5 -3,-5.8 C -10,-4.4 -16,-7 -21,-6.2 Z" fill="url(#band-lavender)" />
+      <path d="M -21,-4.2 C -14,-1.8 -8,-5.5 0,-2.6 C 7,-0.4 14,-3.4 21,-2 L 21,2.2 C 13,1 6,3.8 -2,1.8 C -9,0 -15,3.2 -21,1.2 Z" fill="url(#band-coral)" />
+      <path d="M -21,2.8 C -14,5.4 -7,2.4 1,4.6 C 9,6.6 15,3.8 21,5.2 L 21,8.6 C 14,7.4 6,10.2 -3,8.2 C -10,6.6 -16,9 -21,7.6 Z" fill="url(#band-rose)" />
+      <path d="M -21,9.5 C -12,11.2 -4,8.6 5,10.4 C 12,11.8 17,9.8 21,10.8 L 21,14.5 C 12,14 4,15.5 -5,14 C -12,12.8 -17,14.5 -21,13.4 Z" fill="url(#band-lavender)" opacity="0.72" />
+      <!-- Crisp turbulent atmospheric curls along lit crescent -->
+      <path d="M -16,-1.6 C -13,-3.6 -9,-2.2 -7,-0.4 C -9,1.2 -13,1.8 -16,0.2 Z" fill="#ffb6ce" opacity="0.62" />
+      <path d="M -15.5,-7.5 C -12,-9.2 -8.5,-7.6 -7,-6.4 C -9.5,-5.2 -13,-5.4 -15.5,-6.2 Z" fill="#fff2ff" opacity="0.65" />
+    </g>
+
+    <!-- Dramatic crescent terminator shadow -->
+    <circle cx="32" cy="32" r="17.3" fill="url(#planet-shadow)" />
+
+    <!-- Subtle ring shadow projected onto planet right along the front ring plane -->
+    <g transform="translate(32 32) rotate(-35)">
+      <ellipse cx="0" cy="-0.8" rx="26.8" ry="8.9" fill="none" stroke="#080210" stroke-width="2.2" opacity="0.45" />
+    </g>
+
+    <!-- Bright crescent atmospheric glow on left rim -->
+    <circle cx="32" cy="32" r="17.3" fill="url(#crescent-glow)" />
+
+    <!-- Delicate Fresnel rim glow all around sphere -->
+    <circle cx="32" cy="32" r="17.2" fill="url(#planet-rim)" />
+  </g>
+
+  <!-- Crisp razor-thin outer atmospheric rim stroke for dark-tab legibility -->
+  <circle cx="32" cy="32" r="17.05" fill="none" stroke="#df82df" stroke-width="0.45" opacity="0.44" />
+
+  <!-- 3. FRONT HALF OF RINGS (passes cleanly in front of planet sphere) -->
+  <g transform="translate(32 32) rotate(-35)">
+    <g clip-path="url(#ring-front-clip)">
+      <!-- Outer faint rim -->
+      <ellipse cx="0" cy="0" rx="34.8" ry="11.6" fill="none" stroke="url(#ring-outer-grad)" stroke-width="0.95" opacity="0.86" />
+      <!-- Outer A-ring -->
+      <ellipse cx="0" cy="0" rx="32.2" ry="10.7" fill="none" stroke="url(#ring-outer-grad)" stroke-width="2.25" />
+      <!-- Main B-ring -->
+      <ellipse cx="0" cy="0" rx="26.6" ry="8.85" fill="none" stroke="url(#ring-main-grad)" stroke-width="3.9" />
+      <!-- Bright inner shimmer stripe -->
+      <ellipse cx="0" cy="0" rx="25.6" ry="8.5" fill="none" stroke="url(#ring-highlight-grad)" stroke-width="1.15" />
+      <!-- Fine dark division inside B-ring -->
+      <ellipse cx="0" cy="0" rx="27.85" ry="9.25" fill="none" stroke="#140620" stroke-width="0.65" opacity="0.72" />
+      <!-- Inner dusky C-ring -->
+      <ellipse cx="0" cy="0" rx="22.1" ry="7.35" fill="none" stroke="url(#ring-inner-grad)" stroke-width="1.4" />
+    </g>
+  </g>
+</svg>

@@ -41,8 +41,8 @@ export const DEV_VISUALIZERS = [
     id: 'planets',
     badge: 'PLANETS & MOONS',
     name: 'Planets & Moons',
-    tag: '8 BODIES',
-    description: 'Colossal atmospheric super-world, ringed planets, moons, cloud decks, auroras & halos.'
+    tag: '11 BODIES',
+    description: 'Colossal atmospheric super-world, ringed planets, moons, black hole & shader-lab test worlds.'
   },
   {
     id: 'asteroids',
@@ -681,6 +681,50 @@ export class PlanetsShowcaseEnvironment {
         });
       }
     });
+
+    // Standalone shader-lab test planet in the next open column beside the sector planets
+    const occupiedCols = new Set(items.map((it) => it.mapIndex));
+    let labCol = 0;
+    while (occupiedCols.has(labCol)) labCol++;
+    items.push({
+      mapName: 'Shader Lab',
+      mapAccent: '#d9a47a',
+      mapIndex: labCol,
+      planetSlot: 0,
+      displayName: 'Jupiter Shader',
+      cel: {
+        id: 'jupiter-shader',
+        name: 'Jupiter Shader',
+        type: 'planet',
+        shaderStyle: 'jupiter-shader',
+        atmoColor: '#b39980',
+        hasRings: false
+      }
+    });
+
+    items.push({
+      mapName: 'Shader Lab',
+      mapAccent: '#a896ff',
+      mapIndex: labCol,
+      planetSlot: 0,
+      frontRow: true,
+      showcaseRadius: 28,
+      showcaseY: 30,
+      focusOffset: new THREE.Vector3(-18, 4, 50),
+      displayName: 'Black Hole',
+      cel: {
+        id: 'black-hole',
+        name: 'Black Hole',
+        type: 'planet',
+        shaderStyle: 'black-hole',
+        rotationSpeed: 0.0,
+        rollAngle: -0.35,
+        pitchAngle: 0.045,
+        intensity: 2.0,
+        hasRings: false
+      }
+    });
+
     return items;
   }
 
@@ -690,18 +734,22 @@ export class PlanetsShowcaseEnvironment {
     const spacingX = 82;
     const startX = -((totalPerRow - 1) * spacingX) * 0.5;
     const x = startX + col * spacingX;
-    const z = isMoon ? 58 : -16 - item.planetSlot * 74;
-    const radius = isMoon ? 12 : 22; // >= 20 so colossal-atmo shell thickness > 1.0!
-    const y = isMoon ? 18 : 30;
+    const z = isMoon || item.frontRow ? 58 : -16 - item.planetSlot * 74;
+    const radius = item.showcaseRadius ?? (isMoon ? 12 : 22); // >= 20 so colossal-atmo shell thickness > 1.0!
+    const y = item.showcaseY ?? (isMoon ? 18 : 30);
     const pos = new THREE.Vector3(x, y, z);
 
     const styleLabel = item.cel.shaderStyle === 'colossal-atmo'
       ? 'COLOSSAL ATMO'
-      : item.cel.hasRings
-        ? 'CLASSIC RINGED'
-        : isMoon
-          ? 'CLASSIC MOON'
-          : 'CLASSIC PLANET';
+      : item.cel.shaderStyle === 'jupiter-shader'
+        ? 'ANIMATED GLSL'
+        : item.cel.shaderStyle === 'black-hole'
+          ? 'RELATIVISTIC'
+          : item.cel.hasRings
+            ? 'CLASSIC RINGED'
+            : isMoon
+              ? 'CLASSIC MOON'
+              : 'CLASSIC PLANET';
 
     addFloorPad(
       this.root,
@@ -719,7 +767,7 @@ export class PlanetsShowcaseEnvironment {
       radius,
       position: [x, y, z],
       seed: item.cel.seed ?? Math.floor((item.cel.radius || 100) * 7),
-      rotationSpeed: isMoon ? -0.14 : 0.09,
+      rotationSpeed: item.cel.rotationSpeed ?? (isMoon ? -0.14 : 0.09),
       cloudRotationSpeed: 0.14
     };
 
@@ -740,7 +788,9 @@ export class PlanetsShowcaseEnvironment {
       turntable: built.group,
       celestialObj: built,
       radius,
-      focusOffset: new THREE.Vector3(radius * 1.15, radius * 0.45, radius * 2.55)
+      focusOffset: item.focusOffset
+        ? item.focusOffset.clone()
+        : new THREE.Vector3(radius * 1.15, radius * 0.45, radius * 2.55)
     });
   }
 
@@ -766,7 +816,7 @@ export class PlanetsShowcaseEnvironment {
 
   _buildCelestialsSync() {
     const items = this._collectCelestialSpecs();
-    const cols = MAPS.length;
+    const cols = Math.max(1, ...items.map((it) => it.mapIndex + 1));
     items.forEach((item, idx) => this._addCelestialBay(item, idx, cols));
     this._buildPresets();
   }
@@ -780,7 +830,7 @@ export class PlanetsShowcaseEnvironment {
     this._buildArena();
 
     const items = this._collectCelestialSpecs();
-    const cols = MAPS.length;
+    const cols = Math.max(1, ...items.map((it) => it.mapIndex + 1));
     for (let idx = 0; idx < items.length; idx++) {
       const item = items[idx];
       const pct = Math.round(28 + ((idx + 1) / (items.length + 1)) * 60);
@@ -820,7 +870,7 @@ export class PlanetsShowcaseEnvironment {
 
   getOverviewPose() {
     return {
-      position: new THREE.Vector3(0, 88, 245),
+      position: new THREE.Vector3(0, 96, 272),
       lookAt: new THREE.Vector3(0, 22, 12)
     };
   }
@@ -859,7 +909,7 @@ export class PlanetsShowcaseEnvironment {
     if (!this.built || !this.root.visible) return;
     const stepDt = rotate ? dt * (rotSpeed / 0.38) : 0;
     for (const bay of this.bays) {
-      bay.celestialObj.update(stepDt, bay.position);
+      bay.celestialObj.update(stepDt, bay.position, dt);
     }
     if (this.skyDome && cameraPos) {
       this.skyDome.position.copy(cameraPos);
