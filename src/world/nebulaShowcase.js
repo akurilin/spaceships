@@ -4,12 +4,12 @@ import { VolumetricNebula } from './volumetricNebula.js';
 /**
  * Ship-free Developer Test Arena for Volumetric Cloud / Nebula Techniques.
  *
- * Places all 4 raymarched nebula techniques in a clean 360° deep-space arena so developers can
- * ghost-spectate freely (WASD / QE / Shift / Alt / wheel / 0-4 hotkeys) through, around, and
- * underneath each technique without loading ships or going through the flight loop.
+ * Places the raymarched nebula techniques (Cloudflight & Emissive) in a clean deep-space arena so
+ * developers can ghost-spectate freely (WASD / QE / Shift / Alt / wheel / 0-2 hotkeys) through,
+ * around, and underneath each technique without loading ships or going through the flight loop.
  */
 
-// Sunset skybox config matching Ember Veil (back-lights the Cumulus bank along sunDir)
+// Sunset skybox config matching Ember Veil
 export const NEBULA_SUNSET_SKY = {
   deepColor: '#140a28',
   midColor: '#3c1650',
@@ -54,73 +54,43 @@ export const NEBULA_SUNSET_GRADE = {
   highlightTone: [1.05, 0.98, 0.9]
 };
 
-// All 4 volumetric cloud techniques arranged around the origin with generous clearance
+// Remaining volumetric cloud techniques arranged with wide clearance so neither blocks the other
 const ARENA_VOLUMES = [
   {
-    id: 'cumulus',
+    id: 'cloudflight',
     key: '1',
-    label: 'Cumulus',
-    callsign: 'CUMULUS BANK',
-    name: 'Baked 3D SDF + Worley cauliflower lobes, back-lit by sunset star',
-    boxColor: 0xb8a0f0,
+    label: 'Cloudflight',
+    callsign: 'CLOUDFLIGHT CANYONS',
+    name: 'Two-stage SDF pre-march + fringe-lit sinuous canyons & pentagonal lens flare',
+    boxColor: 0x70a8ff,
     spec: {
-      technique: 'cumulus',
-      seed: 7,
-      shipTint: '#a088e0',
-      center: [0, 1000, -3200],
-      halfSize: [5000, 3000, 2600],
-      palette: {
-        shadow: '#3a2c7a',
-        mid: '#e0482a',
-        lit: '#ff8a3a',
-        rim: '#ffe2a0'
-      },
-      ambient: '#b8a0f0',
-      sunStrength: 4.0,
-      ambientStrength: 1.8,
-      extinction: 0.06
+      technique: 'cloudflight',
+      seed: 42,
+      center: [0, -450, 7200],
+      halfSize: [4200, 1600, 3400],
+      scale: 52,
+      deckOffset: 360,
+      yaw: 0.0,
+      moodY: 0.06,
+      colorShift: 0.0,
+      light: { position: [500, 760, 4000], corona: 1.0, flare: 0.72 },
+      shipTint: '#6c74c8'
     },
     pose: {
-      position: [0, 480, 2600],
-      lookAt: [0, 950, -3200]
-    }
-  },
-  {
-    id: 'cloud-sea',
-    key: '2',
-    label: 'Cloud Sea',
-    callsign: 'CLOUD SEA',
-    name: 'Rolling FBM cloud deck with directional-derivative lighting & amber star',
-    boxColor: 0xffb46a,
-    spec: {
-      technique: 'cloud-sea',
-      center: [10000, -600, 0],
-      halfSize: [4200, 1400, 5000],
-      seaLevel: 300,
-      light: { position: [2600, 700, -3600], color: '#ffb46a', strength: 3.2, glow: 1.6 },
-      skyColor: '#7a74e0',
-      thinColor: '#ffd6dc',
-      thickColor: '#a070b0',
-      fogColor: '#c0607a',
-      fogDensity: 0.00016,
-      density: 0.04,
-      shipTint: '#c08aa8'
-    },
-    pose: {
-      position: [6200, 320, 2800],
-      lookAt: [11600, -80, -2400]
+      position: [-250, 140, 3800],
+      lookAt: [450, 180, 11200]
     }
   },
   {
     id: 'emissive',
-    key: '3',
+    key: '2',
     label: 'Emissive',
     callsign: 'EMISSIVE GAS',
     name: 'Ridged-FBM glowing filaments & dark dust lanes around an embedded star',
     boxColor: 0xff5c9a,
     spec: {
       technique: 'emissive',
-      center: [-12200, 1200, 1400],
+      center: [-9500, 900, -2400],
       radius: 4000,
       starOffset: [350, -220, 160],
       colors: { hot: '#fff1d6', warm: '#ff5c9a', cool: '#5634d0', star: '#fff4e0' },
@@ -130,33 +100,8 @@ const ARENA_VOLUMES = [
       shipTint: '#ff7ab0'
     },
     pose: {
-      position: [-5200, 1200, 3400],
-      lookAt: [-12200, 1200, 1400]
-    }
-  },
-  {
-    id: 'cloudflight',
-    key: '4',
-    label: 'Cloudflight',
-    callsign: 'CLOUDFLIGHT CANYONS',
-    name: 'Two-stage SDF pre-march + fringe-lit sinuous canyons & pentagonal lens flare',
-    boxColor: 0x70a8ff,
-    spec: {
-      technique: 'cloudflight',
-      seed: 42,
-      center: [0, -500, 10200],
-      halfSize: [4200, 1600, 3400],
-      scale: 52,
-      deckOffset: 360,
-      yaw: 0.0,
-      moodY: 0.06,
-      colorShift: 0.0,
-      light: { position: [700, 760, 4000], corona: 1.0, flare: 0.72 },
-      shipTint: '#6c74c8'
-    },
-    pose: {
-      position: [-250, 140, 6800],
-      lookAt: [500, 180, 14200]
+      position: [-2600, 900, -400],
+      lookAt: [-9500, 900, -2400]
     }
   }
 ];
@@ -255,13 +200,13 @@ export class NebulaeShowcaseEnvironment {
 
   async ensureBuiltAsync(onProgress, yieldFn) {
     if (this.built) return;
-    onProgress?.(25, 'Generating 3D cloud noise & baking volumetric SDFs...');
+    onProgress?.(30, 'Generating volumetric cloud noise textures...');
     await yieldFn?.();
     this.nebula = new VolumetricNebula(this.renderer, { isMobile: this.isMobile });
-    onProgress?.(55, 'Baking Cumulus, Cloud Sea, Emissive & Cloudflight volumes...');
+    onProgress?.(62, 'Initializing Cloudflight & Emissive volumes...');
     await yieldFn?.();
     this.nebula.setMap(NEBULA_SUNSET_SECTOR);
-    onProgress?.(84, 'Building volume bounding-box guides...');
+    onProgress?.(86, 'Building volume bounding-box guides...');
     await yieldFn?.();
     this._buildBoundingBoxGuides();
     this.built = true;
@@ -307,9 +252,10 @@ export class NebulaeShowcaseEnvironment {
   }
 
   getOverviewPose() {
+    // Classic distant backlit cloud-bank silhouette view of Cloudflight
     return {
-      position: new THREE.Vector3(0, 350, 1400),
-      lookAt: new THREE.Vector3(0, 800, -3200)
+      position: new THREE.Vector3(0, 80, -1600),
+      lookAt: new THREE.Vector3(0, -160, 7200)
     };
   }
 

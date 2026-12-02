@@ -599,10 +599,10 @@ export const MAPS = [
   {
     id: 'ember-veil',
     name: 'Ember Veil',
-    subtitle: 'Sunset Cumulus Nebula',
+    subtitle: 'Sunset Cloudflight Nebula',
     tag: 'NEBULA',
     description:
-      'Hang before a towering wall of raymarched nebula cloud lit gold and magenta by a low rose star, then dive straight into it.',
+      'Skim across a backlit expanse of raymarched sunset cloud canyons lit gold and crimson by a low horizon star, then dive straight into them.',
     accent: '#ff6fa8',
     spawn: {
       position: [0, 2, 24],
@@ -612,9 +612,7 @@ export const MAPS = [
     },
     fogColor: 0x1a0a2a,
     fogDensity: 0.00018,
-    // Back-lit sunset cumulus: a big amber star sits BEHIND the cloud bank, so the sky around it
-    // glows orange-gold and light pokes through thin edges & gaps, while the faces toward the
-    // player are lit lavender by the violet sky with indigo crevices between the lobes
+    // Sunset sky backdrop for Ember Veil
     sky: {
       deepColor: '#140a28',
       midColor: '#3c1650',
@@ -647,29 +645,20 @@ export const MAPS = [
       opacity: 0.08,
       density: 0.35
     },
-    // Raymarched sunset cumulus cloud bank (additional cloud techniques live in Dev > Volumetric Clouds)
+    // Raymarched sunset cloud canyons ahead of spawn
     volumetricClouds: [
       {
-        technique: 'cumulus',
-        seed: 7,
-        shipTint: '#a088e0',
-        // Centre of the bank; its front billows sit ~600 u (6 km) ahead of spawn
-        center: [0, 1000, -2800],
-        // Half-extents of the bounding box: ~100 km wide, ~60 km tall, ~52 km deep
-        halfSize: [5000, 3000, 2600],
-        // Sunlight through the cloud: mid (went deep) → lit → rim (thin edges). Sky light on the
-        // lobes: ambient (open tops) → shadow (crevices & buried regions)
-        palette: {
-          shadow: '#3a2c7a',
-          mid: '#e0482a',
-          lit: '#ff8a3a',
-          rim: '#ffe2a0'
-        },
-        ambient: '#b8a0f0',
-        sunStrength: 4.0,
-        ambientStrength: 1.8,
-        // Extinction per world unit inside the densest cloud: high, so surfaces read crisp
-        extinction: 0.06
+        technique: 'cloudflight',
+        seed: 42,
+        center: [0, -450, -6800],
+        halfSize: [4200, 1600, 3400],
+        scale: 52,
+        deckOffset: 360,
+        yaw: 0.0,
+        moodY: 0.06,
+        colorShift: 0.0,
+        light: { position: [500, 760, -4000], corona: 1.0, flare: 0.72 },
+        shipTint: '#6c74c8'
       }
     ],
     celestials: [],

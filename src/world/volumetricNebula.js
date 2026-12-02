@@ -3,8 +3,6 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { createCloudNoiseTexture3D } from '../textures/cloudNoise3D.js';
 import { FULLSCREEN_VERTEX, MARCH_QUALITY, SKY_DEPTH } from './nebula/marchCommon.js';
-import { CumulusVolume } from './nebula/cumulusVolume.js';
-import { CloudSeaVolume } from './nebula/cloudSeaVolume.js';
 import { EmissiveVolume } from './nebula/emissiveVolume.js';
 import { CloudflightVolume } from './nebula/cloudflightVolume.js';
 
@@ -18,8 +16,6 @@ import { CloudflightVolume } from './nebula/cloudflightVolume.js';
  *                                                 └ writes the opaque depth back (gl_FragDepth)
  *
  * Techniques (src/world/nebula/):
- *   cumulus     — baked SDF + light volume, crisp back-lit cauliflower lobes
- *   cloud-sea   — FBM sea with single-tap directional-derivative lighting (shadertoy style)
  *   emissive    — glowing gas filaments + dust lanes around an embedded star
  *   cloudflight — two-stage SDF pre-march + fringe-lit canyon deck with horizon star lens flare
  *
@@ -29,8 +25,6 @@ import { CloudflightVolume } from './nebula/cloudflightVolume.js';
  */
 
 const TECHNIQUES = {
-  cumulus: CumulusVolume,
-  'cloud-sea': CloudSeaVolume,
   emissive: EmissiveVolume,
   cloudflight: CloudflightVolume
 };

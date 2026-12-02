@@ -55,8 +55,8 @@ export const DEV_VISUALIZERS = [
     id: 'nebulae',
     badge: 'VOLUMETRIC CLOUDS',
     name: 'Volumetric Clouds',
-    tag: '4 TECHNIQUES',
-    description: 'Ship-free ghost-spectator arena for all 4 raymarched cloud techniques: Cumulus, Cloud Sea, Emissive & Cloudflight.'
+    tag: '2 TECHNIQUES',
+    description: 'Ship-free ghost-spectator arena for the raymarched cloud techniques: Cloudflight & Emissive.'
   }
 ];
 
