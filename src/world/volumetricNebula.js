@@ -49,14 +49,19 @@ export class VolumetricNebula {
 
   /** Builds (and bakes) the map's volumes; maps without `volumetricClouds` get none. */
   setMap(sector) {
+    const specs = sector.volumetricClouds ?? [];
+    this.setVolumes(specs, sector.sky?.sunDir ?? [0, 0, -1]);
+  }
+
+  /** Builds volumes from an explicit list of world-space specs (e.g. gathered across map Sites). */
+  setVolumes(specs = [], sunDirArr = [0, 0, -1]) {
     for (const v of this.volumes) v.dispose();
     this.volumes = [];
-    const specs = sector.volumetricClouds ?? [];
     const ctx = {
       renderer: this.renderer,
       isMobile: this.isMobile,
       noiseTex: this.noiseTex,
-      sunDir: new THREE.Vector3(...sector.sky.sunDir).normalize()
+      sunDir: new THREE.Vector3(...sunDirArr).normalize()
     };
     for (const spec of specs.slice(0, MAX_VOLUMES)) {
       const Technique = TECHNIQUES[spec.technique];
@@ -272,9 +277,21 @@ export class VolumetricCloudPass extends Pass {
     this.compositeQuad = new FullScreenQuad(this.compositeMaterial);
   }
 
-  /** True when there is a nebula to draw this frame. */
+  /** Maximum distance from a volume's bounding box before it is culled (avoids wasting GPU or leaking lens flares across AU). */
+  _volumeDrawRange(volume) {
+    const maxHalf = Math.max(volume.halfSize.x, volume.halfSize.y, volume.halfSize.z);
+    return Math.max(maxHalf * 22, 85000);
+  }
+
+  /** True when there is at least one nebula volume within draw range this frame. */
   isActive() {
-    return Boolean(this.getNebula()?.active);
+    const nebula = this.getNebula();
+    if (!nebula?.active) return false;
+    this._camPos.setFromMatrixPosition(this.camera.matrixWorld);
+    for (const v of nebula.volumes) {
+      if (v.distanceTo(this._camPos) <= this._volumeDrawRange(v)) return true;
+    }
+    return false;
   }
 
   setSize(width, height) {
@@ -295,10 +312,14 @@ export class VolumetricCloudPass extends Pass {
     cu.uFar.value = cam.far;
     this._camPos.setFromMatrixPosition(cam.matrixWorld);
 
-    // Far → near, so nearer volumes layer over farther ones in the composite
+    // Far → near, culling volumes that belong to distant interplanetary Sites
     const order = this._order;
     order.length = 0;
-    for (const v of nebula.volumes) order.push(v);
+    for (const v of nebula.volumes) {
+      if (v.distanceTo(this._camPos) <= this._volumeDrawRange(v)) {
+        order.push(v);
+      }
+    }
     order.sort((a, b) => b.distanceTo(this._camPos) - a.distanceTo(this._camPos));
 
     const uniforms = this.compositeMaterial.uniforms;

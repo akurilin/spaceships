@@ -96,6 +96,26 @@
   border-bottom-color: rgba(255, 232, 168, 0.5);
 }
 
+.oi-marker[data-kind='site'] .oi-glyph path {
+  stroke: #e7c17a;
+  stroke-width: 1.25;
+}
+
+.oi-marker[data-kind='site'] .oi-name {
+  color: rgba(250, 233, 194, 0.94);
+  border-bottom-color: rgba(231, 193, 122, 0.45);
+}
+
+.oi-marker[data-kind='beacon'] .oi-glyph path {
+  stroke: #ffd266;
+  stroke-width: 1.5;
+}
+
+.oi-marker[data-kind='beacon'] .oi-name {
+  color: #ffe39e;
+  border-bottom-color: rgba(255, 210, 102, 0.65);
+}
+
 .oi-meta {
   display: inline-flex;
   align-items: center;

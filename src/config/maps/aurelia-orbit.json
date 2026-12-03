@@ -1,0 +1,402 @@
+{
+  "id": "aurelia-orbit",
+  "name": "Aurelia Orbit",
+  "subtitle": "Three-Beat Frontier Vertical Slice",
+  "tag": "VERTICAL SLICE",
+  "description": "Investigate the shattered remains of Relay Helios-4 above Aurelia Prime, trace the ambush wake to Vespera's shadowed canyon, and breach the Ember Shroud hiding a raider outpost beneath Thalassa's rings.",
+  "accent": "#54bcd1",
+  "spawn": {
+    "position": [0, 2, 24],
+    "yaw": 0,
+    "pitch": 0,
+    "roll": 0
+  },
+  "fogColor": "#051829",
+  "fogDensity": 0.00024,
+  "sky": {
+    "deepColor": "#020b18",
+    "midColor": "#0a304d",
+    "nebulaWarm": "#2a778f",
+    "nebulaHot": "#d6e8eb",
+    "nebulaAccent": "#134d6e",
+    "nebulaIntensity": 0.72,
+    "sunDir": [-0.5801, 0.2401, -0.7783],
+    "sunColor": "#fff6de",
+    "sunHalo": "#e5b76e",
+    "sunAngularRadius": 0.0072,
+    "sunHaloScale": 0.36,
+    "sunGlowPower": 22.0,
+    "sunStarburst": 0.65,
+    "eclipsed": false,
+    "sunDistanceAu": 1.02
+  },
+  "lights": {
+    "sunColor": "#fff1d0",
+    "sunIntensity": 4.85,
+    "hemiSky": "#52b8d9",
+    "hemiGround": "#1e2f3d",
+    "hemiIntensity": 0.48,
+    "rimColor": "#64d0eb",
+    "rimIntensity": 0.68,
+    "planetBounceColor": "#5f8ef0",
+    "planetBounceIntensity": 0.88,
+    "planetBounceDir": [0.87, -0.43, -0.24]
+  },
+  "clouds": {
+    "colors": ["#155a75", "#3493ad", "#62b8cc", "#0c3047", "#9dd9e6"],
+    "opacity": 0.07,
+    "density": 0.32
+  },
+  "celestials": [
+    {
+      "id": "aurelia-prime",
+      "name": "Aurelia Prime",
+      "type": "planet",
+      "shaderStyle": "colossal-atmo",
+      "surfaceStyle": "gas",
+      "direction": [0.87032, -0.43232, -0.23322],
+      "distanceKm": 28522,
+      "radiusKm": 24622,
+      "collidable": true,
+      "atmosphereFloorScale": 1.015,
+      "rotationSpeed": 0.0002,
+      "cloudRotationSpeed": 0.0002,
+      "axialTilt": [0.18, 0.0, -0.26],
+      "seed": 73,
+      "bands": {
+        "deep": "#3a63c4",
+        "light": "#8cc2f4",
+        "accent": "#efc2a8",
+        "accentAmount": 0.5
+      },
+      "storm": {
+        "color": "#2a4aa6",
+        "dir": [-0.99, -0.114, -0.08],
+        "size": [0.14, 0.075]
+      },
+      "shadowTint": "#0b0c38",
+      "atmosphere": {
+        "rayleighInner": "#8cc6ff",
+        "rayleighOuter": "#2c48c8",
+        "terminatorColor": "#8a6cff",
+        "cloudColor": "#f4f8ff",
+        "cloudShadowColor": "#2a3c94",
+        "auroraColor": "#7ad8ff",
+        "auroraSecondary": "#b9a2ff",
+        "shellScale": 1.028,
+        "cloudScale": 1.003,
+        "density": 1.0,
+        "auroraStrength": 0.2,
+        "stormIntensity": 1.0
+      },
+      "hasRings": false
+    },
+    {
+      "id": "aurelia-moon",
+      "seed": 574,
+      "name": "Vespera",
+      "type": "moon",
+      "shaderStyle": "classic",
+      "direction": [0.17347, 0.34694, -0.92157],
+      "distanceKm": 210000,
+      "radiusKm": 2100,
+      "collidable": true,
+      "rotationSpeed": -0.001,
+      "baseColor": "#a8c0cc",
+      "secondaryColor": "#3c5a6b",
+      "shadowTint": "#061524",
+      "atmoColor": "#8ae0f2",
+      "hasRings": false
+    },
+    {
+      "id": "aurelia-giant",
+      "seed": 911,
+      "name": "Thalassa",
+      "type": "planet",
+      "shaderStyle": "colossal-atmo",
+      "surfaceStyle": "gas",
+      "direction": [0.55148, 0.1504, 0.8205],
+      "distanceAu": 0.62,
+      "radiusKm": 58000,
+      "collidable": true,
+      "atmosphereFloorScale": 1.01,
+      "rotationSpeed": 0.0006,
+      "cloudRotationSpeed": 0.0007,
+      "axialTilt": [-0.283, 0.0, 0.24],
+      "bands": {
+        "deep": "#9e8458",
+        "light": "#f6e8c6",
+        "accent": "#d29a5c",
+        "accentAmount": 0.45,
+        "turbulence": 1.0,
+        "cirrus": 0.5
+      },
+      "storm": {
+        "color": "#f2e6c8",
+        "dir": [0.35, 0.3, 0.89],
+        "size": [0.06, 0.034]
+      },
+      "shadowTint": "#120c06",
+      "atmoColor": "#e8d6a8",
+      "atmosphere": {
+        "rayleighInner": "#f2deb0",
+        "rayleighOuter": "#9a7a46",
+        "terminatorColor": "#e09454",
+        "cloudColor": "#fbf4e2",
+        "cloudShadowColor": "#6a5536",
+        "auroraColor": "#f3d9a0",
+        "auroraSecondary": "#d8b0ff",
+        "shellScale": 1.02,
+        "cloudScale": 1.002,
+        "density": 0.8,
+        "auroraStrength": 0.05,
+        "stormIntensity": 1.0
+      },
+      "hasRings": true,
+      "ringColor": "#d8c8a0"
+    }
+  ],
+  "sites": [
+    {
+      "id": "helios-4-wreck",
+      "beat": 1,
+      "name": "Relay Helios-4",
+      "subtitle": "Shattered Comms Outpost",
+      "role": "arrival",
+      "storyNote": "BEAT 1 — THE CRIME SCENE: Dispatched for a routine comms check above Aurelia Prime, you warp into a freshly torn orbital wreck. Weave through the shattered relay constellation to locate the Helios-4 Black Box; its telemetry reveals an unrecorded faction struck from deep space and jumped straight toward the moon Vespera.",
+      "nextSiteId": "vespera-decoy-gate",
+      "anchor": {
+        "type": "origin"
+      },
+      "arrival": {
+        "pos": [0, 2, 24],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 900,
+      "ambient": {
+        "asteroidDensity": 0.12,
+        "debrisDensity": 0.34
+      },
+      "gates": [
+        {
+          "name": "Helios Transit Ring",
+          "subtitle": "Severed Comms Gate",
+          "pos": [-225, 132, -540],
+          "rot": [0.35, 0.55, 0.42],
+          "r": 46
+        }
+      ],
+      "derelicts": [
+        {
+          "name": "Helios-4 Core Spine",
+          "subtitle": "Destroyed Relay Station",
+          "pos": [146, 38, -330],
+          "rot": [0.38, -0.44, -0.62],
+          "scale": 1.02
+        }
+      ],
+      "heroDebris": [
+        { "id": "parabolic-relay-dish", "pos": [-74, 28, -168], "rot": [0.45, 0.72, -0.35], "scale": 16, "spin": [0.02, 0.03, 0.01] },
+        { "id": "cruciform-vox-spire", "pos": [-128, -18, -245], "rot": [0.22, -0.35, 0.68], "scale": 22, "spin": [0.01, -0.025, 0.015] },
+        { "id": "airlock-docking-collar", "pos": [-44, -24, -295], "rot": [0.62, 0.48, -0.22], "scale": 17, "spin": [-0.02, 0.02, 0.025] },
+        { "id": "radiator-wing-array", "pos": [-162, 54, -335], "rot": [-0.28, 0.85, 0.44], "scale": 22, "spin": [0.015, 0.02, -0.01] },
+        { "id": "fractured-ring-arc", "pos": [34, 72, -365], "rot": [0.35, -0.52, 0.78], "scale": 20, "spin": [-0.015, -0.018, 0.012] },
+        { "id": "command-citadel-spire", "pos": [-215, -42, -420], "rot": [-0.42, 0.35, -0.58], "scale": 20, "spin": [0.01, 0.015, -0.02] }
+      ],
+      "heroAsteroids": [],
+      "beacons": [
+        {
+          "id": "helios-black-box",
+          "name": "Helios-4 Black Box",
+          "subtitle": "Encrypted Flight Recorder",
+          "kind": "objective",
+          "pos": [-88, 12, -238],
+          "color": "#f6c15c",
+          "maxRange": 2800
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "vespera-decoy-gate",
+      "beat": 2,
+      "name": "Vespera Ambush Wake",
+      "subtitle": "Terminator Asteroid Canyon",
+      "role": "twist",
+      "storyNote": "BEAT 2 — THE DECOY AMBUSH: Expecting a staging camp at Vespera, you instead drop into a claustrophobic asteroid canyon straddling the moon's razor-sharp night terminator. A second patrol cruiser lies freshly sheared beside a spoofed relay buoy—it was a hunter's blind! A hijacked transit ring wedged between monoliths aims straight out toward Thalassa's rings.",
+      "nextSiteId": "shroud-outpost",
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "aurelia-moon",
+        "offsetDir": [-0.62, 0.18, 0.76],
+        "altitudeKm": 1350
+      },
+      "arrival": {
+        "pos": [0, 8, 220],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1100,
+      "ambient": {
+        "asteroidDensity": 0.72,
+        "debrisDensity": 0.44
+      },
+      "gates": [
+        {
+          "name": "Re-Aligned Slingshot Ring",
+          "subtitle": "Vectored Toward Thalassa",
+          "pos": [14, 18, -320],
+          "rot": [0.08, -0.32, 0.42],
+          "r": 52,
+          "static": true
+        }
+      ],
+      "derelicts": [
+        {
+          "name": "Patrol Cruiser Kestrel",
+          "subtitle": "Fresh Ambush Wreck",
+          "pos": [-152, -26, -185],
+          "rot": [0.58, 0.42, 0.95],
+          "scale": 0.96
+        }
+      ],
+      "heroDebris": [
+        { "id": "gothic-prow-ram", "pos": [-92, 16, -98], "rot": [0.24, 0.85, -0.32], "scale": 24, "spin": [-0.008, 0.01, 0.006] },
+        { "id": "sheared-strike-wing", "pos": [86, -24, -120], "rot": [0.65, -0.42, 0.55], "scale": 18, "spin": [0.016, -0.014, 0.012] },
+        { "id": "broadside-gun-casemate", "pos": [-68, -36, -250], "rot": [-0.35, 0.62, 0.28], "scale": 21, "spin": [-0.01, 0.012, -0.008] },
+        { "id": "ribbed-thruster-bell", "pos": [98, 38, -225], "rot": [0.82, -0.3, -0.45], "scale": 19, "spin": [0.012, 0.016, -0.01] },
+        { "id": "turret-barbette-ring", "pos": [-34, 48, -162], "rot": [0.42, 0.92, -0.38], "scale": 14, "spin": [-0.018, 0.014, 0.015] }
+      ],
+      "heroAsteroids": [
+        { "variant": 0, "pos": [-136, 26, -30], "rot": [0.35, 0.82, 0.24], "scale": [48, 66, 40], "spin": [0.003, 0.005, 0.002] },
+        { "variant": 1, "pos": [148, -18, -60], "rot": [-0.42, 1.15, -0.32], "scale": [58, 46, 52], "spin": [-0.004, 0.004, 0.003] },
+        { "variant": 2, "pos": [-118, -54, -220], "rot": [0.68, -0.52, 0.45], "scale": [62, 44, 54], "spin": [0.003, -0.005, 0.003] },
+        { "variant": 0, "pos": [132, 64, -210], "rot": [0.22, -1.42, 0.65], "scale": [54, 62, 46], "spin": [-0.003, 0.004, -0.004] },
+        { "variant": 1, "pos": [-106, 86, -340], "rot": [1.18, 0.48, -0.82], "scale": [58, 52, 48], "spin": [-0.004, -0.006, 0.003] },
+        { "variant": 2, "pos": [128, -46, -365], "rot": [-0.28, 0.76, 0.95], "scale": [64, 56, 52], "spin": [0.003, 0.005, -0.003] },
+        { "variant": 0, "pos": [18, 128, -460], "rot": [0.52, -0.88, 0.34], "scale": [72, 36, 48], "spin": [0.002, -0.004, 0.003] }
+      ],
+      "beacons": [
+        {
+          "id": "vespera-spoof-buoy",
+          "name": "Spoofed Relay Buoy",
+          "subtitle": "Hijacked Jump Vector",
+          "kind": "objective",
+          "pos": [48, 26, -245],
+          "color": "#72e3ff",
+          "maxRange": 3200
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "shroud-outpost",
+      "beat": 3,
+      "name": "The Ember Shroud",
+      "subtitle": "Concealed Raider Outpost",
+      "role": "climax",
+      "storyNote": "BEAT 3 — THE SHROUDED OUTPOST: Out beneath Thalassa's glowing rings hangs a dense, sensor-blind bank of storm clouds. From outside nothing reads on scopes—dive straight into the backlit cloud canyons until the mist breaks into the hidden eye, exposing the raiders' stitched-together pirate shipyard.",
+      "nextSiteId": null,
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "aurelia-giant",
+        "offsetDir": [0.34, -0.14, 0.93],
+        "altitudeKm": 42000
+      },
+      "arrival": {
+        "pos": [0, 140, 1050],
+        "yaw": 0,
+        "pitch": -0.05
+      },
+      "radius": 2800,
+      "ambient": {
+        "asteroidDensity": 0.08,
+        "debrisDensity": 0.14
+      },
+      "gates": [
+        {
+          "name": "Shroud Entry Ring",
+          "subtitle": "Concealed Jump Anchor",
+          "pos": [-110, -70, -1620],
+          "rot": [0.12, 0.28, -0.25],
+          "r": 48,
+          "static": true
+        }
+      ],
+      "derelicts": [
+        {
+          "name": "Raider Drydock Spine",
+          "subtitle": "Improvised Pirate Citadel",
+          "pos": [78, -145, -2220],
+          "rot": [0.22, -0.58, -0.18],
+          "scale": 1.28
+        }
+      ],
+      "heroDebris": [
+        { "id": "hangar-gantry-arch", "pos": [-76, -110, -2080], "rot": [0.1, 0.42, -0.12], "scale": 28, "spin": [0, 0, 0] },
+        { "id": "fuel-silo-cluster", "pos": [128, -162, -2060], "rot": [-0.18, 0.64, 0.22], "scale": 22, "spin": [0, 0, 0] },
+        { "id": "plasma-reactor-core", "pos": [-22, -158, -2240], "rot": [0.25, 0.52, -0.15], "scale": 20, "spin": [0.012, 0.018, 0] },
+        { "id": "radiator-wing-array", "pos": [-142, -60, -2280], "rot": [-0.15, 0.78, 0.3], "scale": 26, "spin": [0, 0, 0] },
+        { "id": "twin-nacelle-pod", "pos": [152, -75, -2340], "rot": [0.3, -0.92, 0.18], "scale": 24, "spin": [0, 0, 0] },
+        { "id": "armored-cargo-coffin", "pos": [-88, -176, -2360], "rot": [0.45, -0.35, -0.28], "scale": 21, "spin": [0, 0, 0] },
+        { "id": "spaceframe-truss-beam", "pos": [24, -40, -2140], "rot": [0.18, -0.45, 0.65], "scale": 28, "spin": [0, 0, 0] }
+      ],
+      "heroAsteroids": [
+        { "variant": 1, "pos": [-225, -165, -2180], "rot": [0.42, 0.85, -0.25], "scale": [52, 44, 48], "spin": [0.002, 0.003, 0] },
+        { "variant": 2, "pos": [245, -62, -2290], "rot": [-0.35, -0.72, 0.4], "scale": [58, 48, 42], "spin": [-0.002, 0.003, 0] }
+      ],
+      "beacons": [
+        {
+          "id": "shroud-outpost-core",
+          "name": "Shroud Outpost Core",
+          "subtitle": "Hidden Raider Citadel",
+          "kind": "objective",
+          "pos": [0, -110, -2190],
+          "color": "#ff7340",
+          "maxRange": 4200
+        }
+      ],
+      "volumetricClouds": [
+        {
+          "technique": "cloudflight",
+          "seed": 77,
+          "center": [0, -135, -2250],
+          "halfSize": [3600, 1450, 3000],
+          "scale": 48,
+          "deckOffset": 260,
+          "yaw": 0.25,
+          "moodY": 0.08,
+          "colorShift": 0.06,
+          "light": {
+            "position": [-2600, 1150, -3400],
+            "corona": 0.0,
+            "flare": 0.0
+          },
+          "shipTint": "#9c6d88"
+        }
+      ]
+    }
+  ],
+  "layout": {
+    "fieldSeed": 101,
+    "asteroidDensity": 0.12,
+    "asteroidScaleMult": 0.52,
+    "debrisDensity": 0.34,
+    "debrisScaleMult": 0.9,
+    "debrisCategoryWeights": {
+      "station": 1.0,
+      "propulsion": 0.85,
+      "battlefield": 0.35,
+      "armada-hull": 0.25
+    },
+    "spawnClearRadius": 95
+  },
+  "megaAccent": "#f0a642",
+  "megaHullColor": "#36596b",
+  "asteroidColor": "#4d6775",
+  "dustColor": "#d9f0fa",
+  "bloomStrength": 0.42,
+  "bloomThreshold": 1.12,
+  "gradeTint": [0.98, 1.01, 1.04]
+}

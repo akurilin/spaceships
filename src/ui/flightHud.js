@@ -87,6 +87,21 @@ export function createFlightHud({ root } = {}) {
       <div class="fhud-status-line"></div>
     </div>
 
+    <!-- Upper-center: Planetary Collision Avoidance Autopilot Warning -->
+    <div class="fhud-avoidance-alert" role="alert" aria-live="assertive" aria-hidden="true">
+      <div class="fhud-avoidance-rule" aria-hidden="true"></div>
+      <div class="fhud-avoidance-head">
+        <svg class="fhud-avoidance-icon" viewBox="0 0 16 14" aria-hidden="true">
+          <path d="M8 1.2 L14.8 12.8 L1.2 12.8 Z" />
+          <line x1="8" y1="5.2" x2="8" y2="9.1" />
+          <circle cx="8" cy="11" r="0.65" />
+        </svg>
+        <span class="fhud-avoidance-title">PLANETARY COLLISION AVOIDANCE</span>
+      </div>
+      <div class="fhud-avoidance-sub">AUTOPILOT OVERRIDE · REDIRECTING COURSE</div>
+      <div class="fhud-avoidance-rule" aria-hidden="true"></div>
+    </div>
+
     <!-- Bottom-center: Minimal circular 3D landmark radar -->
     <div class="fhud-radar-wrap" aria-hidden="true">
       <svg class="fhud-radar-svg" viewBox="0 0 108 108">
@@ -115,6 +130,8 @@ export function createFlightHud({ root } = {}) {
   const segFills = [...layerEl.querySelectorAll('.fhud-seg-fill')];
   const statusLineEl = layerEl.querySelector('.fhud-status-line');
   const radarBlipsEl = layerEl.querySelector('.fhud-radar-blips');
+  const avoidanceEl = layerEl.querySelector('.fhud-avoidance-alert');
+  const avoidanceSubEl = layerEl.querySelector('.fhud-avoidance-sub');
 
   // Reusable scratch math for 3D radar projection (zero per-frame GC)
   const _invQuat = new THREE.Quaternion();
@@ -129,6 +146,8 @@ export function createFlightHud({ root } = {}) {
   let lastUnitStr = '';
   let lastPctStr = '';
   let lastStatusStr = '';
+  let lastAvoidActive = false;
+  let lastAvoidSub = '';
 
   function setShip(shipConfig) {
     if (!shipConfig) return;
@@ -229,8 +248,25 @@ export function createFlightHud({ root } = {}) {
     radarBlipsEl.innerHTML = parts.join('');
   }
 
-  function update({ flight, warpState, hyperState, hyperspeed, environment, sector }) {
+  function update({ flight, warpState, hyperState, hyperspeed, avoidState, environment, sector }) {
     if (!flight) return;
+
+    const avoidActive = Boolean(avoidState?.active);
+    if (avoidActive !== lastAvoidActive) {
+      avoidanceEl.classList.toggle('is-active', avoidActive);
+      avoidanceEl.setAttribute('aria-hidden', avoidActive ? 'false' : 'true');
+      lastAvoidActive = avoidActive;
+    }
+    if (avoidActive) {
+      const bodyLabel = avoidState.bodyName ? avoidState.bodyName.toUpperCase() : '';
+      const subText = bodyLabel
+        ? `AUTOPILOT OVERRIDE · REDIRECTING AWAY FROM ${bodyLabel}`
+        : 'AUTOPILOT OVERRIDE · REDIRECTING COURSE';
+      if (subText !== lastAvoidSub) {
+        avoidanceSubEl.textContent = subText;
+        lastAvoidSub = subText;
+      }
+    }
 
     const cfgCruise = flight.config?.cruiseSpeed || cruiseSpeed;
     const cfgBoost = flight.config?.boostSpeed || boostSpeed;
@@ -312,6 +348,11 @@ export function createFlightHud({ root } = {}) {
         stateKey = 'cruise';
         statusText = '';
       }
+    }
+
+    if (avoidActive && (avoidState?.strength ?? 0) > 0) {
+      stateKey = 'avoidance';
+      statusText = 'AUTOPILOT OVERRIDE';
     }
 
     if (stateKey !== lastStateKey) {

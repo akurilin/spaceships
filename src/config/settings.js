@@ -101,7 +101,9 @@ export const DEFAULT_SETTINGS = {
   engines: 'idle', // 'off' | 'idle' | 'boost'
   // Optional deterministic camera overrides (for agentic testing / deep links)
   cam: null, // [x, y, z]
-  look: null // [x, y, z]
+  look: null, // [x, y, z]
+  editor: false,
+  site: null
 };
 
 function parseBool(raw, fallback) {
@@ -273,6 +275,10 @@ export function parseSettingsFromUrl(search = window.location.search) {
     const parsedLook = parseVec3(rawLook);
     if (parsedLook) settings.look = parsedLook;
   }
+
+  settings.editor = parseBool(get('editor', 'mapEditor'), DEFAULT_SETTINGS.editor);
+  const rawSite = get('site', 'beat');
+  if (rawSite) settings.site = String(rawSite).trim();
 
   return {
     settings,

@@ -12,6 +12,7 @@ export function createPauseMenu({
   onToggleAudio,
   onToggleLabels,
   onToggleHud,
+  onOpenEditor,
   onOpenSettings,
   onOpenDeveloper,
   onReturnMenu
@@ -54,6 +55,10 @@ export function createPauseMenu({
           <span class="pm-item-meta" data-pm-hud>On · U</span>
         </button>
         <div class="pm-divider"></div>
+        <button class="pm-item" type="button" data-pm="editor">
+          <span>2D Level Editor</span>
+          <span class="pm-item-meta">M</span>
+        </button>
         <button class="pm-item" type="button" data-pm="settings"><span>Settings</span></button>
         <button class="pm-item" type="button" data-pm="developer"><span>Developer</span></button>
         <button class="pm-item is-danger" type="button" data-pm="menu"><span>Main Menu</span></button>
@@ -64,6 +69,7 @@ export function createPauseMenu({
         <span><kbd>X</kbd>All Stop</span>
         <span><kbd>Q/E</kbd>Roll</span>
         <span><kbd>SHIFT</kbd>Mini-Warp</span>
+        <span><kbd>M</kbd>Level Editor</span>
         <span><kbd>I</kbd>Toggle Info</span>
         <span><kbd>U</kbd>Screenshot Mode</span>
         <span><kbd>P</kbd>Freeze Frame</span>
@@ -92,6 +98,10 @@ export function createPauseMenu({
     audio: () => onToggleAudio?.(),
     labels: () => onToggleLabels?.(),
     hud: () => onToggleHud?.(),
+    editor: () => {
+      close();
+      onOpenEditor?.();
+    },
     settings: () => {
       close();
       onOpenSettings?.();

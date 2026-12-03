@@ -336,8 +336,10 @@ export function createObjectInspector({
         kind: 'structure',
         x: pt.x,
         y: pt.y,
-        name: environment.derelicts.length > 1 ? `Spinal Hulk 0${i + 1}` : 'Spinal Hulk',
-        subtitle: 'Derelict Vessel',
+        name:
+          wreck.userData.displayName ||
+          (environment.derelicts.length > 1 ? `Spinal Hulk 0${i + 1}` : 'Spinal Hulk'),
+        subtitle: wreck.userData.subtitle || 'Derelict Vessel',
         distLabel: formatDistance(dist)
       });
     }
@@ -352,7 +354,7 @@ export function createObjectInspector({
       if (!pt || pt.x < MARKER_EDGE_MARGIN || pt.x > viewW - MARKER_EDGE_MARGIN) continue;
       if (pt.y < MARKER_EDGE_MARGIN || pt.y > viewH - MARKER_EDGE_MARGIN) continue;
       if (isHiddenBehindBody(camera.position, gate.group.position, environment.celestials)) continue;
-      visibleGates.push({ idx: i, dist, pt });
+      visibleGates.push({ idx: i, dist, pt, gate });
     }
     visibleGates.sort((a, b) => a.dist - b.dist);
     for (const g of visibleGates.slice(0, MAX_VISIBLE_GATES)) {
@@ -361,10 +363,70 @@ export function createObjectInspector({
         kind: 'structure',
         x: g.pt.x,
         y: g.pt.y,
-        name: environment.gates.length > 1 ? `Relay 0${g.idx + 1}` : 'Relay Ring',
-        subtitle: 'Dead Transit Gate',
+        name: g.gate.name || (environment.gates.length > 1 ? `Relay 0${g.idx + 1}` : 'Relay Ring'),
+        subtitle: g.gate.subtitle || 'Dead Transit Gate',
         distLabel: formatDistance(g.dist)
       });
+    }
+
+    // 5. Story / Mission Sites (interplanetary navigation waypoints when outside site radius;
+    //    suppress distant overlapping site markers that collapse onto the same screen pixel)
+    if (Array.isArray(environment.sites) && environment.sites.length > 1) {
+      const siteCandidates = [];
+      for (const s of environment.sites) {
+        if (s.spec?._synthetic) continue;
+        const dist = shipPosition.distanceTo(s.position);
+        const minRange = Math.max(900, (s.radius || 1000) * 1.15);
+        if (dist < minRange) continue;
+        const pt = projectPoint(s.position, camera, viewW, viewH);
+        if (!pt || pt.x < MARKER_EDGE_MARGIN || pt.x > viewW - MARKER_EDGE_MARGIN) continue;
+        if (pt.y < MARKER_EDGE_MARGIN || pt.y > viewH - MARKER_EDGE_MARGIN) continue;
+        if (isHiddenBehindBody(camera.position, s.position, environment.celestials)) continue;
+        siteCandidates.push({ s, dist, pt });
+      }
+      siteCandidates.sort((a, b) => a.dist - b.dist);
+      for (const { s, dist, pt } of siteCandidates) {
+        const collides = contacts.some(
+          (other) =>
+            (other.kind === 'site' || other.kind === 'planet' || other.kind === 'moon') &&
+            Math.abs(other.x - pt.x) < 120 &&
+            Math.abs(other.y - pt.y) < 30
+        );
+        if (collides) continue;
+        const beatTag = s.spec.beat ? `BEAT 0${s.spec.beat} · ` : '';
+        contacts.push({
+          id: `site_${sector.id}_${s.id}`,
+          kind: 'site',
+          x: pt.x,
+          y: pt.y,
+          name: s.spec.name || s.id,
+          subtitle: `${beatTag}${s.spec.subtitle || 'Sector Site'}`,
+          distLabel: formatDistance(dist)
+        });
+      }
+    }
+
+    // 6. Objective & Story Beacons (visible inside/near their Site)
+    if (Array.isArray(environment.beacons)) {
+      for (const b of environment.beacons) {
+        const dist = shipPosition.distanceTo(b.group.position);
+        const maxBeaconRange = b.spec.maxRange ?? 2600;
+        if (dist > maxBeaconRange) continue;
+        const pt = projectPoint(b.group.position, camera, viewW, viewH);
+        if (!pt || pt.x < MARKER_EDGE_MARGIN || pt.x > viewW - MARKER_EDGE_MARGIN) continue;
+        if (pt.y < MARKER_EDGE_MARGIN || pt.y > viewH - MARKER_EDGE_MARGIN) continue;
+        if (isHiddenBehindBody(camera.position, b.group.position, environment.celestials)) continue;
+
+        contacts.push({
+          id: `beacon_${sector.id}_${b.id}`,
+          kind: 'beacon',
+          x: pt.x,
+          y: pt.y,
+          name: b.spec.name || 'Signal Beacon',
+          subtitle: b.spec.subtitle || 'Objective Signal',
+          distLabel: formatDistance(dist)
+        });
+      }
     }
 
     // Render pooled markers directly at each object's center (flip label left near right edge)

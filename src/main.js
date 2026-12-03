@@ -46,6 +46,7 @@ import {
   HYPERSPEED_CHARGE_TIME,
   HYPERSPEED_DROP_TIME
 } from './flight/hyperspeed.js';
+import { PlanetAvoidanceAutopilot } from './flight/planetAvoidance.js';
 import { GhostCameraController } from './flight/ghostCamera.js';
 import { InputManager } from './input/inputManager.js';
 import { SoundEngine } from './audio/soundEngine.js';
@@ -55,6 +56,8 @@ import { createMainMenu } from './ui/mainMenu.js';
 import { createFlightHud } from './ui/flightHud.js';
 import { createObjectInspector } from './ui/objectInspector.js';
 import { createPauseMenu } from './ui/pauseMenu.js';
+import { createLevelEditor } from './editor/levelEditor.js';
+import { resolveMapAnchors, resolveSiteWorldAnchor, getMapSites } from './config/mapSchema.js';
 
 // Dark gothic grade: desaturated, crushed blacks, cold shadows / bone-tinted highlights,
 // heavy vignette and film grain. Applied after bloom so every sector shares the mood.
@@ -251,8 +254,9 @@ function renderFrame() {
  * changes — only the numbers get small again.
  */
 const _rebaseShift = new THREE.Vector3();
-function rebaseWorldOrigin() {
-  if (flight.position.lengthSq() < REBASE_DISTANCE * REBASE_DISTANCE) return;
+function rebaseWorldOrigin(force = false) {
+  if (!force && flight.position.lengthSq() < REBASE_DISTANCE * REBASE_DISTANCE) return;
+  if (flight.position.lengthSq() < 1e-4) return;
   _rebaseShift.copy(flight.position).negate();
   flight.position.set(0, 0, 0);
   cameraRig.shiftFrame(_rebaseShift);
@@ -379,10 +383,14 @@ const cameraRig = new CameraRig(camera);
 const warpArrival = new WarpArrivalEffect(scene, { duration: settings.warpDuration });
 const sound = new SoundEngine({ enabled: settings.audio });
 const hyperspeed = new HyperspeedDrive(scene);
+const planetAvoidance = new PlanetAvoidanceAutopilot();
+let lastPlanetImpact = false;
 
-/** Drop out of hyperspeed instantly (map/ship change, leaving flight). */
+/** Drop out of hyperspeed & clear avoidance autopilot instantly (map/ship change, leaving flight). */
 function resetHyperspeed() {
   hyperspeed.reset();
+  planetAvoidance.reset();
+  lastPlanetImpact = false;
   sound.stopHyperspeed();
 }
 
@@ -390,6 +398,7 @@ const _tmpWorldPos = new THREE.Vector3();
 const _tmpAftDir = new THREE.Vector3();
 const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
 const _cruiseInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
+const _avoidInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
 // Steering authority while warping, so the ship commits to the heading you lined up instead
 // of allowing last-second sideways swings:
 //   regular flight 100% → mini-warp 50% (eases in with hyperState.level, e.g. lapping a planet)
@@ -446,10 +455,104 @@ const objectInspector = createObjectInspector({
   initialOpen: true,
   isBlocked: () =>
     pauseMenu.isOpen() ||
+    levelEditor.isOpen() ||
     !settingsModal.classList.contains('hidden') ||
     !developerModal.classList.contains('hidden'),
   onToggle: () => syncPauseMenuState()
 });
+
+const _shipFwdTmp = new THREE.Vector3();
+function teleportToSite(siteOrId, { announce = true } = {}) {
+  if (!environment || appMode !== 'flight') return;
+  const sites = getMapSites(currentSector);
+  const site =
+    typeof siteOrId === 'string'
+      ? sites.find((s) => s.id === siteOrId || String(s.beat) === siteOrId) || sites[0]
+      : siteOrId || sites[0];
+  if (!site) return;
+
+  const resolved = resolveMapAnchors(currentSector);
+  const anchor = resolveSiteWorldAnchor(site, resolved.celestialsById);
+  const arr = site.arrival || { pos: [0, 2, 24], yaw: 0, pitch: 0 };
+  const off = environment.worldOriginOffset;
+
+  resetHyperspeed();
+  warpArrival.reset(activeShip?.group);
+  flight.resetPosition({
+    position: [
+      anchor[0] + (arr.pos?.[0] ?? 0) + off.x,
+      anchor[1] + (arr.pos?.[1] ?? 0) + off.y,
+      anchor[2] + (arr.pos?.[2] ?? 0) + off.z
+    ],
+    yaw: arr.yaw ?? 0,
+    pitch: arr.pitch ?? 0,
+    roll: arr.roll ?? 0
+  });
+  activeShip?.shield?.reset();
+  // Immediately rebase floating origin so the ship sits cleanly at (0,0,0) with crisp float32 precision
+  rebaseWorldOrigin(true);
+  if (activeShip) {
+    activeShip.group.position.copy(flight.position);
+    activeShip.group.quaternion.copy(flight.quaternion);
+    activeShip.group.scale.set(1, 1, 1);
+    activeShip.group.updateMatrixWorld(true);
+    for (const t of activeTrails) {
+      t.anchor.getWorldPosition(_tmpWorldPos);
+      t.trail.reset(_tmpWorldPos);
+    }
+  }
+  cameraRig.snapToFlight(flight, settings.fov);
+  environment.update(0.016, flight.position);
+  lightingRig.update(0.016, flight.position, environment);
+  if (skybox) skybox.update(0.016, camera.position);
+  renderFrame();
+  if (announce) showToast(`SITE // ${site.name || site.id}`);
+}
+
+const levelEditor = createLevelEditor({
+  getMap: () => currentSector,
+  getEnvironment: () => environment,
+  getShipPose: () => {
+    if (appMode !== 'flight') return null;
+    _shipFwdTmp.set(0, 0, -1).applyQuaternion(flight.quaternion);
+    return { position: flight.position, forward: _shipFwdTmp };
+  },
+  onMapChange: ({ kind, map }) => {
+    if (!environment || appMode !== 'flight') return;
+    if (kind === 'sun') {
+      if (skybox) skybox.applySector(map);
+      lightingRig.applySector(map);
+      environment.syncCelestialPositions(map);
+    } else if (kind === 'celestials') {
+      environment.syncCelestialPositions(map);
+    } else if (kind === 'full') {
+      environment.applySector(map);
+    } else {
+      environment.rebuildSiteGeometry(map);
+    }
+    environment.update(0.001, flight.position);
+    lightingRig.update(0.001, flight.position, environment);
+    if (skybox) skybox.update(0.001, camera.position);
+    renderFrame();
+  },
+  onTeleportToSite: (site) => teleportToSite(site, { announce: false }),
+  onClose: () => {
+    syncHudVisibility();
+    clock.getDelta();
+  }
+});
+
+async function openLevelEditor(initialSiteId = null) {
+  pauseMenu.close();
+  closeSettingsModal();
+  closeDeveloperModal();
+  releaseFlightPointerLock();
+  if (appMode !== 'flight') {
+    await enterFlight({ syncUrl: true, captureMouse: false, announce: false });
+  }
+  levelEditor.open(initialSiteId);
+  syncHudVisibility();
+}
 
 let suppressPauseOnUnlock = false;
 function releaseFlightPointerLock() {
@@ -485,6 +588,7 @@ const pauseMenu = createPauseMenu({
     syncHudVisibility();
     syncUrlFromState();
   },
+  onOpenEditor: () => openLevelEditor(),
   onOpenSettings: () => openSettingsModal(),
   onOpenDeveloper: () => openDeveloperModal(),
   onReturnMenu: () => enterMenu({ syncUrl: true })
@@ -523,7 +627,9 @@ document.addEventListener('pointerlockchange', () => {
   // Freeze frame must never pop a menu over the view it's holding still
   if (freezeFrame) return;
   const modalOpen =
-    !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden');
+    levelEditor.isOpen() ||
+    !settingsModal.classList.contains('hidden') ||
+    !developerModal.classList.contains('hidden');
   if (appMode === 'flight' && !isMobile && !modalOpen && document.hasFocus() && !pauseMenu.isOpen()) {
     syncPauseMenuState();
     pauseMenu.open();
@@ -558,6 +664,7 @@ const svBtnMenu = document.getElementById('sv-btn-menu');
 const developerModal = document.getElementById('developer-modal');
 const devCloseBtn = document.getElementById('dev-close-btn');
 const devDoneBtn = document.getElementById('dev-done-btn');
+const devEditorBtn = document.getElementById('dev-editor-btn');
 const devPerfToggle = document.getElementById('dev-perf-toggle');
 const devVisualizerGrid = document.getElementById('dev-visualizer-grid');
 const devMapGrid = document.getElementById('dev-map-grid');
@@ -821,6 +928,7 @@ async function selectSector(index, announce = false, { syncUrl = false } = {}) {
   applyAccentColor(currentSector.accent);
   syncPauseMenuState();
   mainMenu?.render();
+  levelEditor.syncForMapChange();
 
   if (needsHeavyRebuild) {
     const token = ++transitionId;
@@ -1104,7 +1212,7 @@ function syncHudVisibility() {
   hangarUI.classList.toggle('hidden', appMode !== 'menu');
   flightHUD.classList.toggle('hidden', !showHud || appMode !== 'flight');
   shipViewHUD.classList.toggle('hidden', !showHud || appMode !== 'shipview');
-  objectInspector.setEnabled(showHud && appMode === 'flight');
+  objectInspector.setEnabled(showHud && appMode === 'flight' && !levelEditor.isOpen());
   perf.setVisible(settings.perf && showHud, false);
   if (!showHud) {
     hudToastEl.classList.remove('visible');
@@ -1329,6 +1437,7 @@ function setCameraNearClip(near) {
 function enterMenu({ syncUrl = true, fromBoot = false } = {}) {
   transitionId++;
   pauseMenu.close();
+  levelEditor.close();
   releaseFlightPointerLock();
   closeSettingsModal();
   closeDeveloperModal();
@@ -1648,6 +1757,9 @@ devPerfToggle.addEventListener('click', () => {
   settings.perf = !settings.perf;
   applyAllSettings({ syncUrl: true });
 });
+devEditorBtn?.addEventListener('click', () => {
+  openLevelEditor();
+});
 
 btnFlightPause.addEventListener('click', openPauseMenu);
 
@@ -1734,6 +1846,7 @@ function isMenuPaused() {
   return (
     appMode === 'flight' &&
     (pauseMenu.isOpen() ||
+      levelEditor.isOpen() ||
       !settingsModal.classList.contains('hidden') ||
       !developerModal.classList.contains('hidden'))
   );
@@ -1805,6 +1918,10 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
   if (e.code === 'Escape') {
+    if (levelEditor.isOpen()) {
+      levelEditor.close();
+      return;
+    }
     if (!developerModal.classList.contains('hidden')) {
       closeDeveloperModal();
       return;
@@ -1825,8 +1942,28 @@ window.addEventListener('keydown', (e) => {
 
   const modalOpen =
     pauseMenu.isOpen() ||
+    levelEditor.isOpen() ||
     !settingsModal.classList.contains('hidden') ||
     !developerModal.classList.contains('hidden');
+
+  if (
+    e.code === 'KeyM' &&
+    !e.repeat &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    appMode === 'flight' &&
+    !pauseMenu.isOpen() &&
+    settingsModal.classList.contains('hidden') &&
+    developerModal.classList.contains('hidden')
+  ) {
+    if (levelEditor.isOpen()) {
+      levelEditor.close();
+    } else {
+      openLevelEditor();
+    }
+    return;
+  }
 
   if (
     e.code === 'KeyU' &&
@@ -1877,6 +2014,13 @@ applyAllSettings({ syncUrl: false });
 async function bootApp() {
   if (settings.mode === 'flight') {
     await enterFlight({ syncUrl: false, captureMouse: false, announce: false, fromBoot: true });
+    if (settings.site) {
+      teleportToSite(settings.site, { announce: false });
+    }
+    if (settings.editor) {
+      levelEditor.open(settings.site || null);
+      syncHudVisibility();
+    }
   } else if (settings.mode === 'shipview') {
     const viewId = resolveDevView(settings.view);
     const initialFocus =
@@ -1929,6 +2073,9 @@ const runtimeApi = {
   enterDevView: (viewId = 'ships', focusId = 'all') =>
     enterDevView(viewId, { syncUrl: true, focusId, announce: false }),
   openDeveloperModal,
+  openLevelEditor: (siteId = null) => openLevelEditor(siteId),
+  closeLevelEditor: () => levelEditor.close(),
+  teleportToSite: (siteId) => teleportToSite(siteId, { announce: false }),
   selectMap: (mapIdOrIdx) => selectSector(resolveMapIndex(mapIdOrIdx), false, { syncUrl: true }),
   selectShip: (shipId) => {
     selectShip(shipId, { syncUrl: true });
@@ -1961,6 +2108,7 @@ if (import.meta.env.DEV) {
     cameraRig,
     warpArrival,
     hyperspeed,
+    planetAvoidance,
     flightHud,
     objectInspector,
     perf,
@@ -2091,12 +2239,33 @@ function animate() {
     }
 
     environment.update(dt, flight.position);
+
+    // Planetary collision avoidance autopilot: smoothly pulls the ship away from a planet's
+    // atmospheric floor before impact and drives the pulsating red HUD warning
+    const avoidState = planetAvoidance.update(dt, {
+      flight,
+      bodies: environment.celestials,
+      extraSpeed: hyperState.extraSpeed,
+      blocked: warpState.active,
+      planetImpact: lastPlanetImpact
+    });
+    if (avoidState.active && avoidState.strength > 0) {
+      const k = avoidState.strength;
+      _avoidInput.steerX = THREE.MathUtils.lerp(flightInput.steerX, avoidState.steerX, k);
+      _avoidInput.steerY = THREE.MathUtils.lerp(flightInput.steerY, avoidState.steerY, k);
+      _avoidInput.throttle = flightInput.throttle;
+      _avoidInput.strafe = flightInput.strafe * (1 - k);
+      _avoidInput.roll = flightInput.roll * (1 - k * 0.65);
+      flightInput = _avoidInput;
+    }
+
     const activeCollider = activeShip.getActiveCollider();
     const collisionResolver =
       activeCollider && !warpState.skipCollision
         ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
         : null;
     const impact = flight.update(dt, flightInput, collisionResolver);
+    lastPlanetImpact = Boolean(impact && impact.kind === 'planet');
     if (impact) {
       activeShip.triggerShieldImpact(impact.point, flight.position, flight.quaternion, impact.intensity);
       cameraRig.triggerImpact(impact.intensity, impact.normal);
@@ -2108,14 +2277,14 @@ function animate() {
     const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost, hyperState.throttleBoost);
     // Plumes stay restrained at cruise and flare toward full throttle / warp (audio uses the raw lever)
     const plumeLevel = enginePlumeLevel(visualThrottle);
-    flightHud.update({ flight, warpState, hyperState, hyperspeed, environment, sector: currentSector });
+    flightHud.update({ flight, warpState, hyperState, hyperspeed, avoidState, environment, sector: currentSector });
     objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
 
     const aim = inputManager.getMouseAim();
     const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
     const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
     const rScale = 1.0 + Math.max(flight.boostFactor, warpState.active || hyperState.active ? 1 : 0) * 0.16;
-    captureHintEl.classList.toggle('visible', !isMobile && !aim && !pauseMenu.isOpen());
+    captureHintEl.classList.toggle('visible', !isMobile && !aim && !pauseMenu.isOpen() && !levelEditor.isOpen());
     flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
 
     // Sync ship transform, engine plumes, and ribbon contrails
