@@ -1,0 +1,154 @@
+{
+  "id": "ember-veil",
+  "name": "Ember Veil",
+  "subtitle": "Sunset Cloudflight Nebula",
+  "tag": "NEBULA",
+  "description": "Skim across a backlit expanse of raymarched sunset cloud canyons lit gold and crimson by a low horizon star, then dive straight into them.",
+  "accent": "#ff6fa8",
+  "spawn": {
+    "position": [
+      0,
+      2,
+      24
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "roll": 0
+  },
+  "fogColor": "#1a0a2a",
+  "fogDensity": 0.00018,
+  "sky": {
+    "deepColor": "#140a28",
+    "midColor": "#3c1650",
+    "nebulaWarm": "#ff6a3a",
+    "nebulaHot": "#ffc878",
+    "nebulaAccent": "#7a2a8a",
+    "nebulaIntensity": 1,
+    "sunDir": [
+      0.3,
+      0.32,
+      -0.9
+    ],
+    "sunColor": "#fff0d0",
+    "sunHalo": "#ff7a2a",
+    "sunAngularRadius": 0.018,
+    "sunHaloScale": 1,
+    "sunGlowPower": 3.2,
+    "sunStarburst": 0,
+    "eclipsed": false,
+    "sunDistanceAu": 0.7
+  },
+  "lights": {
+    "sunColor": "#ffa868",
+    "sunIntensity": 4.4,
+    "hemiSky": "#a088e0",
+    "hemiGround": "#3a2060",
+    "hemiIntensity": 0.55,
+    "rimColor": "#ff7a3a",
+    "rimIntensity": 0.5
+  },
+  "clouds": {
+    "colors": [
+      "#c2357f",
+      "#7a2a9a",
+      "#ff8a5a",
+      "#3a1d6e",
+      "#ffb07a"
+    ],
+    "opacity": 0.08,
+    "density": 0.35
+  },
+  "celestials": [],
+  "layout": {
+    "fieldSeed": 505,
+    "asteroidDensity": 0.08,
+    "asteroidScaleMult": 0.6,
+    "debrisDensity": 0,
+    "debrisScaleMult": 1,
+    "spawnClearRadius": 90
+  },
+  "megaAccent": "#ff7a45",
+  "megaHullColor": "#4a3a5c",
+  "asteroidColor": "#5a4660",
+  "dustColor": "#ffc2d8",
+  "bloomStrength": 0.45,
+  "bloomThreshold": 1.1,
+  "gradeTint": [
+    1.03,
+    0.97,
+    1.02
+  ],
+  "grade": {
+    "saturation": 1,
+    "gamma": 1.06,
+    "shadowTone": [
+      0.96,
+      0.84,
+      1.06
+    ],
+    "highlightTone": [
+      1.05,
+      0.98,
+      0.9
+    ]
+  },
+  "sites": [
+    {
+      "id": "ember-veil-origin",
+      "beat": 1,
+      "name": "Ember Veil",
+      "subtitle": "Sunset Cloudflight Nebula",
+      "role": "arrival",
+      "storyNote": "Skim across a backlit expanse of raymarched sunset cloud canyons lit gold and crimson by a low horizon star, then dive straight into them.",
+      "anchor": {
+        "type": "origin"
+      },
+      "arrival": {
+        "pos": [
+          0,
+          2,
+          24
+        ],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1200,
+      "gates": [],
+      "derelicts": [],
+      "heroDebris": [],
+      "heroAsteroids": [],
+      "beacons": [],
+      "volumetricClouds": [
+        {
+          "technique": "cloudflight",
+          "seed": 42,
+          "center": [
+            0,
+            -450,
+            -6800
+          ],
+          "halfSize": [
+            4200,
+            1600,
+            3400
+          ],
+          "scale": 52,
+          "deckOffset": 360,
+          "yaw": 0,
+          "moodY": 0.06,
+          "colorShift": 0,
+          "light": {
+            "position": [
+              500,
+              760,
+              -4000
+            ],
+            "corona": 1,
+            "flare": 0.72
+          },
+          "shipTint": "#6c74c8"
+        }
+      ]
+    }
+  ]
+}

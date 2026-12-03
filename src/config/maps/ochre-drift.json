@@ -1,0 +1,339 @@
+{
+  "id": "ochre-drift",
+  "name": "Ochre Drift",
+  "subtitle": "Shattered Orbital Foundry",
+  "tag": "FOUNDRY",
+  "description": "A sprawling ring-gate graveyard adrift in sunlit ochre haze, dense with shattered industrial megastructures.",
+  "accent": "#f0b43c",
+  "spawn": {
+    "position": [
+      0,
+      2,
+      24
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "roll": 0
+  },
+  "fogColor": "#0b2833",
+  "fogDensity": 0.00058,
+  "sky": {
+    "deepColor": "#051d28",
+    "midColor": "#125a6c",
+    "nebulaWarm": "#e69b28",
+    "nebulaHot": "#fae084",
+    "nebulaAccent": "#c44b19",
+    "nebulaIntensity": 1,
+    "sunDir": [
+      0.58,
+      0.36,
+      -0.73
+    ],
+    "sunColor": "#fff2be",
+    "sunHalo": "#f59c2f",
+    "sunAngularRadius": 0.036,
+    "sunHaloScale": 1,
+    "sunGlowPower": 6,
+    "sunStarburst": 0,
+    "eclipsed": false,
+    "sunDistanceAu": 5.2
+  },
+  "lights": {
+    "sunColor": "#ffe4a8",
+    "sunIntensity": 4.35,
+    "hemiSky": "#4ca8bd",
+    "hemiGround": "#6b3a1c",
+    "hemiIntensity": 0.42,
+    "rimColor": "#ff8c3b",
+    "rimIntensity": 0.38
+  },
+  "clouds": {
+    "colors": [
+      "#f2b84b",
+      "#d97625",
+      "#1c8a9c",
+      "#45b2b0",
+      "#fae38c"
+    ],
+    "opacity": 0.36,
+    "density": 1
+  },
+  "celestials": [
+    {
+      "id": "ochre-hero",
+      "seed": 1785,
+      "type": "planet",
+      "shaderStyle": "classic",
+      "direction": [
+        460,
+        190,
+        -820
+      ],
+      "collidable": true,
+      "rotationSpeed": 0.0006,
+      "baseColor": "#d9b92b",
+      "secondaryColor": "#916e19",
+      "shadowTint": "#0d363e",
+      "atmoColor": "#ffe46b",
+      "hasRings": false,
+      "distanceKm": 263000,
+      "radiusKm": 70000
+    },
+    {
+      "id": "ochre-moon",
+      "seed": 448,
+      "type": "moon",
+      "shaderStyle": "classic",
+      "direction": [
+        -420,
+        260,
+        -680
+      ],
+      "collidable": true,
+      "rotationSpeed": -0.001,
+      "baseColor": "#d67e3a",
+      "secondaryColor": "#7a3118",
+      "shadowTint": "#0d363e",
+      "atmoColor": "#ffb573",
+      "hasRings": false,
+      "distanceKm": 23700,
+      "radiusKm": 1800
+    }
+  ],
+  "layout": {
+    "fieldSeed": 202,
+    "asteroidDensity": 0.36,
+    "asteroidScaleMult": 0.72,
+    "debrisDensity": 0.88,
+    "debrisScaleMult": 1,
+    "debrisCategoryWeights": {
+      "station": 1,
+      "battlefield": 0.95,
+      "propulsion": 0.75,
+      "armada-hull": 0.45
+    },
+    "spawnClearRadius": 68
+  },
+  "megaAccent": "#ff9a2e",
+  "megaHullColor": "#3b6370",
+  "asteroidColor": "#607478",
+  "dustColor": "#ffe7a8",
+  "bloomStrength": 0.42,
+  "bloomThreshold": 1.12,
+  "gradeTint": [
+    1.03,
+    1,
+    0.96
+  ],
+  "sites": [
+    {
+      "id": "ochre-drift-origin",
+      "beat": 1,
+      "name": "Ochre Drift",
+      "subtitle": "Shattered Orbital Foundry",
+      "role": "arrival",
+      "storyNote": "A sprawling ring-gate graveyard adrift in sunlit ochre haze, dense with shattered industrial megastructures.",
+      "anchor": {
+        "type": "origin"
+      },
+      "arrival": {
+        "pos": [
+          0,
+          2,
+          24
+        ],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1200,
+      "gates": [
+        {
+          "pos": [
+            0,
+            2,
+            -195
+          ],
+          "rot": [
+            0.04,
+            0.06,
+            0.35
+          ],
+          "r": 54
+        },
+        {
+          "pos": [
+            -98,
+            32,
+            -390
+          ],
+          "rot": [
+            -0.22,
+            0.36,
+            1.55
+          ],
+          "r": 48
+        },
+        {
+          "pos": [
+            102,
+            -20,
+            -575
+          ],
+          "rot": [
+            0.32,
+            -0.34,
+            -0.78
+          ],
+          "r": 50
+        },
+        {
+          "pos": [
+            205,
+            52,
+            -270
+          ],
+          "rot": [
+            0.18,
+            -1.08,
+            2.55
+          ],
+          "r": 44
+        }
+      ],
+      "derelicts": [
+        {
+          "pos": [
+            245,
+            128,
+            -480
+          ],
+          "rot": [
+            0.55,
+            -0.25,
+            -0.72
+          ],
+          "scale": 1.15
+        }
+      ],
+      "heroDebris": [
+        {
+          "id": "hangar-gantry-arch",
+          "pos": [
+            -112,
+            -22,
+            -210
+          ],
+          "rot": [
+            0.22,
+            0.65,
+            -0.32
+          ],
+          "scale": 22,
+          "spin": [
+            0.01,
+            -0.015,
+            0.01
+          ]
+        },
+        {
+          "id": "spaceframe-truss-beam",
+          "pos": [
+            108,
+            42,
+            -195
+          ],
+          "rot": [
+            0.48,
+            -0.42,
+            0.75
+          ],
+          "scale": 24,
+          "spin": [
+            -0.018,
+            0.012,
+            0.015
+          ]
+        },
+        {
+          "id": "fuel-silo-cluster",
+          "pos": [
+            122,
+            -32,
+            -340
+          ],
+          "rot": [
+            -0.35,
+            0.55,
+            0.42
+          ],
+          "scale": 18,
+          "spin": [
+            0.015,
+            0.02,
+            -0.012
+          ]
+        },
+        {
+          "id": "armored-cargo-coffin",
+          "pos": [
+            -126,
+            48,
+            -375
+          ],
+          "rot": [
+            0.62,
+            -0.38,
+            -0.45
+          ],
+          "scale": 18,
+          "spin": [
+            -0.02,
+            -0.015,
+            0.018
+          ]
+        },
+        {
+          "id": "airlock-docking-collar",
+          "pos": [
+            134,
+            18,
+            -495
+          ],
+          "rot": [
+            -0.18,
+            -0.78,
+            0.28
+          ],
+          "scale": 22,
+          "spin": [
+            0.008,
+            0.012,
+            -0.008
+          ]
+        },
+        {
+          "id": "radiator-wing-array",
+          "pos": [
+            -108,
+            -52,
+            -480
+          ],
+          "rot": [
+            0.42,
+            0.52,
+            -0.65
+          ],
+          "scale": 24,
+          "spin": [
+            -0.012,
+            0.016,
+            0.01
+          ]
+        }
+      ],
+      "heroAsteroids": [],
+      "beacons": [],
+      "volumetricClouds": []
+    }
+  ]
+}

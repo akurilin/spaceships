@@ -57,7 +57,7 @@ import { createFlightHud } from './ui/flightHud.js';
 import { createObjectInspector } from './ui/objectInspector.js';
 import { createPauseMenu } from './ui/pauseMenu.js';
 import { createLevelEditor } from './editor/levelEditor.js';
-import { resolveMapAnchors, resolveSiteWorldAnchor, getMapSites } from './config/mapSchema.js';
+import { resolveMapAnchors, resolveSiteWorldAnchor } from './config/mapSchema.js';
 
 // Dark gothic grade: desaturated, crushed blacks, cold shadows / bone-tinted highlights,
 // heavy vignette and film grain. Applied after bloom so every sector shares the mood.
@@ -464,7 +464,7 @@ const objectInspector = createObjectInspector({
 const _shipFwdTmp = new THREE.Vector3();
 function teleportToSite(siteOrId, { announce = true } = {}) {
   if (!environment || appMode !== 'flight') return;
-  const sites = getMapSites(currentSector);
+  const sites = currentSector.sites;
   const site =
     typeof siteOrId === 'string'
       ? sites.find((s) => s.id === siteOrId || String(s.beat) === siteOrId) || sites[0]
@@ -528,12 +528,11 @@ const levelEditor = createLevelEditor({
     } else if (kind === 'full') {
       environment.applySector(map);
     } else {
-      environment.rebuildSiteGeometry(map);
+      environment.rebuildSiteGeometry(map, { rebuildNebula: kind !== 'object' });
     }
     environment.update(0.001, flight.position);
     lightingRig.update(0.001, flight.position, environment);
     if (skybox) skybox.update(0.001, camera.position);
-    renderFrame();
   },
   onTeleportToSite: (site) => teleportToSite(site, { announce: false }),
   onClose: () => {

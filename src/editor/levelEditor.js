@@ -4,8 +4,7 @@ import {
   resolveCelestialWorldPos,
   resolveSiteWorldAnchor,
   serializeMapData,
-  estimateHyperspeedSeconds,
-  getMapSites
+  estimateHyperspeedSeconds
 } from '../config/mapSchema.js';
 import { km, au, UNITS_PER_KM, UNITS_PER_AU, formatDistance } from '../config/units.js';
 import { DEBRIS_CATALOG } from '../world/debrisCatalog.js';
@@ -74,18 +73,6 @@ function shortDebrisLabel(id) {
     .split('-')
     .slice(0, 2)
     .join(' ');
-}
-
-/**
- * Ensures `map.sites` is a concrete editable array on the map object.
- * If the user edits a legacy single-layout map, promotes its layout into Site 1 seamlessly.
- */
-function ensureEditableSites(map) {
-  if (Array.isArray(map.sites) && map.sites.length > 0) return map.sites;
-  const synth = getMapSites(map)[0];
-  delete synth._synthetic;
-  map.sites = [synth];
-  return map.sites;
 }
 
 /**
@@ -184,7 +171,7 @@ export function createLevelEditor({
 
   let open = false;
   let peek = false;
-  let dirty = false;
+  const unsaved = new WeakMap();
   let viewMode = 'system'; // 'system' | 'site'
   let activeSiteId = null;
   let selection = null; // { kind: 'sun' | 'celestial' | 'site' | 'arrival' | 'gate' | 'derelict' | 'debris' | 'asteroid' | 'beacon' | 'cloud', id?, index? }
@@ -212,12 +199,12 @@ export function createLevelEditor({
   }
 
   function markDirty() {
-    dirty = true;
+    unsaved.set(getMap(), Symbol());
     dirtyDotEl.classList.add('is-dirty');
   }
 
   function getActiveSite(map) {
-    const sites = getMapSites(map);
+    const sites = map.sites;
     if (!sites.length) return null;
     const found = sites.find((s) => s.id === activeSiteId);
     if (found) return found;
@@ -374,7 +361,7 @@ export function createLevelEditor({
     const map = getMap?.();
     if (!map) return;
     mapTitleEl.textContent = (map.name || map.id || 'MAP').toUpperCase();
-    const sites = getMapSites(map);
+    const sites = map.sites;
     let html = `<button class="le-tab ${viewMode === 'system' ? 'is-active' : ''}" type="button" data-le-tab="system">System Map</button>`;
     sites.forEach((s, idx) => {
       const isAct = viewMode === 'site' && activeSiteId === s.id;
@@ -1218,7 +1205,7 @@ export function createLevelEditor({
   }
 
   // ======================== LIVE 3D NOTIFICATION ========================
-  function notifyChange(kind = 'site') {
+  function notifyChange(kind = 'site', drag = null) {
     markDirty();
     const map = getMap?.();
     if (map) {
@@ -1233,7 +1220,9 @@ export function createLevelEditor({
         };
       }
     }
-    onMapChange?.({ kind, map });
+    // Preview in 2D while dragging. Rebuild the paused 3D scene once on release.
+    if (drag) drag.change = { kind, map };
+    else onMapChange?.({ kind, map });
     draw();
   }
 
@@ -1249,7 +1238,7 @@ export function createLevelEditor({
   function renderInspector() {
     const map = getMap?.();
     if (!map) return;
-    const sites = getMapSites(map);
+    const sites = map.sites;
 
     if (viewMode === 'system') {
       if (selection?.kind === 'sun') {
@@ -1534,7 +1523,7 @@ export function createLevelEditor({
   }
 
   function renderSiteStoryInspectorHtml(map, site, inSystemView) {
-    const sites = getMapSites(map);
+    const sites = map.sites;
     const celOpts = (map.celestials || [])
       .map(
         (c) =>
@@ -1684,7 +1673,7 @@ export function createLevelEditor({
     }
 
     // Site story & anchor bindings
-    const sites = ensureEditableSites(map);
+    const sites = map.sites;
     const site =
       viewMode === 'system' && selection?.kind === 'site'
         ? sites.find((s) => s.id === selection.id)
@@ -1809,7 +1798,7 @@ export function createLevelEditor({
       return;
     }
 
-    const sites = ensureEditableSites(map);
+    const sites = map.sites;
     const site =
       viewMode === 'system' && selection?.kind === 'site'
         ? sites.find((s) => s.id === selection.id)
@@ -1850,7 +1839,6 @@ export function createLevelEditor({
   function addSiteObject(kind) {
     const map = getMap?.();
     if (!map) return;
-    ensureEditableSites(map);
     const site = getActiveSite(map);
     if (!site) return;
     const coll = SITE_ENTITY_COLLECTIONS[kind];
@@ -1896,7 +1884,7 @@ export function createLevelEditor({
   function addNewSite() {
     const map = getMap?.();
     if (!map) return;
-    const sites = ensureEditableSites(map);
+    const sites = map.sites;
     const beat = sites.length + 1;
     const host = map.celestials?.[Math.min(beat - 1, (map.celestials?.length || 1) - 1)];
     const id = `site-beat-${beat}-${Date.now().toString(36).slice(-3)}`;
@@ -2013,6 +2001,7 @@ export function createLevelEditor({
   async function saveMapToDisk() {
     const map = getMap?.();
     if (!map) return;
+    const revision = unsaved.get(map);
     const serialized = serializeMapData(map);
     try {
       const res = await fetch('/__drift/save-map', {
@@ -2025,8 +2014,10 @@ export function createLevelEditor({
         setStatus(json.error || 'Save failed', true);
         return;
       }
-      dirty = false;
-      dirtyDotEl.classList.remove('is-dirty');
+      // A save only covers edits that existed when the request started.
+      if (unsaved.get(map) === revision) unsaved.delete(map);
+      if (map !== getMap()) return;
+      dirtyDotEl.classList.toggle('is-dirty', unsaved.has(map));
       setStatus(`Saved ${json.path}`);
     } catch (err) {
       setStatus(`Save error: ${err.message}`, true);
@@ -2137,7 +2128,7 @@ export function createLevelEditor({
         const horiz = Math.sqrt(Math.max(0.05, 1 - prev[1] * prev[1]));
         map.sky.sunDir = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
         renderInspector();
-        notifyChange('sun');
+        notifyChange('sun', dragState);
       } else if (hit.kind === 'celestial') {
         const cel = (map.celestials || []).find((c) => c.id === hit.id);
         if (cel) {
@@ -2148,10 +2139,10 @@ export function createLevelEditor({
           cel.direction = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
           cel.distance = Math.max((cel.radius || km(1000)) * 1.15, dist);
           renderInspector();
-          notifyChange('celestials');
+          notifyChange('celestials', dragState);
         }
       } else if (hit.kind === 'site') {
-        const sites = ensureEditableSites(map);
+        const sites = map.sites;
         const site = sites.find((s) => s.id === hit.id);
         if (site?.anchor?.type === 'celestial') {
           const resolved = resolveMapAnchors(map);
@@ -2163,7 +2154,7 @@ export function createLevelEditor({
             const horiz = Math.sqrt(Math.max(0.05, 1 - prev[1] * prev[1]));
             site.anchor.offsetDir = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
             renderInspector();
-            notifyChange('site');
+            notifyChange('site', dragState);
           }
         }
       }
@@ -2171,7 +2162,6 @@ export function createLevelEditor({
     }
 
     // Site View object drag in XZ
-    ensureEditableSites(map);
     const site = getActiveSite(map);
     const entity = getSelectedSiteEntity(site);
     if (!entity) return;
@@ -2179,24 +2169,28 @@ export function createLevelEditor({
     const snap = e.shiftKey ? 10 : 1;
     const nx = Math.round(wp.x / snap) * snap;
     const nz = Math.round(wp.z / snap) * snap;
-    if (entity.pos) {
-      entity.pos[0] = nx;
-      entity.pos[2] = nz;
-    } else if (entity.center) {
-      entity.center[0] = nx;
-      entity.center[2] = nz;
-    }
+    const pos = entity.pos ?? entity.center;
+    if (!pos || (pos[0] === nx && pos[2] === nz)) return;
+    pos[0] = nx;
+    pos[2] = nz;
     const xInp = inspectorEl.querySelector('[data-bind="ent-x"]');
     const zInp = inspectorEl.querySelector('[data-bind="ent-z"]');
     if (xInp) xInp.value = String(nx);
     if (zInp) zInp.value = String(nz);
-    notifyChange('site');
+    notifyChange(entity.center ? 'site' : 'object', dragState);
   });
 
-  canvas.addEventListener('pointerup', () => {
+  function finishDrag() {
+    const change = dragState?.change ?? elevDragState?.change;
     dragState = null;
+    elevDragState = null;
     canvas.classList.remove('is-dragging');
-  });
+    if (change && change.map === getMap()) onMapChange?.(change);
+  }
+
+  // Pointer capture also ends on cancellation or when the browser takes over.
+  canvas.addEventListener('lostpointercapture', finishDrag);
+  elevCanvas.addEventListener('lostpointercapture', finishDrag);
 
   canvas.addEventListener('dblclick', (e) => {
     const rect = canvas.getBoundingClientRect();
@@ -2257,14 +2251,11 @@ export function createLevelEditor({
     const rect = elevCanvas.getBoundingClientRect();
     const my = e.clientY - rect.top;
     const yVal = Math.round(((elevDragState.midY - my) / Math.max(elevDragState.usableH, 1)) * elevDragState.maxY);
-    if (elevDragState.pos) elevDragState.pos[1] = yVal;
+    if (!elevDragState.pos || elevDragState.pos[1] === yVal) return;
+    elevDragState.pos[1] = yVal;
     const yInp = inspectorEl.querySelector('[data-bind="ent-y"]');
     if (yInp) yInp.value = String(yVal);
-    notifyChange('site');
-  });
-
-  elevCanvas.addEventListener('pointerup', () => {
-    elevDragState = null;
+    notifyChange(elevDragState.kind === 'cloud' ? 'site' : 'object', elevDragState);
   });
 
   // ======================== CLICK DELEGATION ========================
@@ -2325,7 +2316,7 @@ export function createLevelEditor({
     else if (act === 'warp') {
       const map = getMap?.();
       if (!map) return;
-      const sites = getMapSites(map);
+      const sites = map.sites;
       let targetSite = null;
       if (viewMode === 'site') targetSite = getActiveSite(map);
       else if (selection?.kind === 'site') targetSite = sites.find((s) => s.id === selection.id);
@@ -2350,7 +2341,7 @@ export function createLevelEditor({
     const map = getMap?.();
     if (initialSiteId) {
       switchToSite(initialSiteId);
-    } else if (viewMode === 'site' && map && getMapSites(map).some((s) => s.id === activeSiteId)) {
+    } else if (viewMode === 'site' && map && map.sites.some((s) => s.id === activeSiteId)) {
       switchToSite(activeSiteId);
     } else {
       switchToSystem();
@@ -2364,6 +2355,7 @@ export function createLevelEditor({
 
   function close() {
     if (!open) return;
+    finishDrag();
     open = false;
     addMenuEl.classList.remove('is-open');
     rootEl.classList.remove('is-open');
@@ -2371,8 +2363,8 @@ export function createLevelEditor({
   }
 
   function syncForMapChange() {
-    dirty = false;
-    dirtyDotEl.classList.remove('is-dirty');
+    finishDrag();
+    dirtyDotEl.classList.toggle('is-dirty', unsaved.has(getMap()));
     selection = null;
     activeSiteId = null;
     if (open) {

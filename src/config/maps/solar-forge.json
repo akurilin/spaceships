@@ -1,0 +1,427 @@
+{
+  "id": "solar-forge",
+  "name": "Solar Forge",
+  "subtitle": "Eclipsed Red Corona",
+  "tag": "ECLIPSE",
+  "description": "Weave through a treacherous labyrinth of colossal scorched slag-stone monoliths and shattered deep-core mining rigs silhouetted against an eclipsed crimson star.",
+  "accent": "#ff5d2e",
+  "spawn": {
+    "position": [
+      0,
+      2,
+      24
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "roll": 0
+  },
+  "fogColor": "#2d0e0a",
+  "fogDensity": 0.00062,
+  "sky": {
+    "deepColor": "#160607",
+    "midColor": "#59160d",
+    "nebulaWarm": "#d93d14",
+    "nebulaHot": "#ffb845",
+    "nebulaAccent": "#8a1814",
+    "nebulaIntensity": 1,
+    "sunDir": [
+      0.46,
+      0.42,
+      -0.78
+    ],
+    "sunColor": "#ffdc8a",
+    "sunHalo": "#ff4f17",
+    "sunAngularRadius": 0.036,
+    "sunHaloScale": 1,
+    "sunGlowPower": 6,
+    "sunStarburst": 0,
+    "eclipsed": true,
+    "sunDistanceAu": 0.4
+  },
+  "lights": {
+    "sunColor": "#ffc878",
+    "sunIntensity": 4.45,
+    "hemiSky": "#e36b38",
+    "hemiGround": "#2e506b",
+    "hemiIntensity": 0.42,
+    "rimColor": "#5cc0f0",
+    "rimIntensity": 0.44
+  },
+  "clouds": {
+    "colors": [
+      "#f05a1e",
+      "#ffab38",
+      "#a31c10",
+      "#4f161a",
+      "#ffd06b"
+    ],
+    "opacity": 0.36,
+    "density": 1
+  },
+  "celestials": [
+    {
+      "id": "forge-hero",
+      "seed": 1505,
+      "type": "planet",
+      "shaderStyle": "classic",
+      "direction": [
+        -390,
+        220,
+        -760
+      ],
+      "collidable": true,
+      "rotationSpeed": 0.0006,
+      "baseColor": "#d64c24",
+      "secondaryColor": "#7d1e12",
+      "shadowTint": "#1f0b12",
+      "atmoColor": "#ff7b3b",
+      "hasRings": true,
+      "ringColor": "#f5a356",
+      "distanceKm": 238000,
+      "radiusKm": 58000
+    },
+    {
+      "id": "forge-moon",
+      "seed": 336,
+      "type": "moon",
+      "shaderStyle": "classic",
+      "direction": [
+        210,
+        120,
+        -690
+      ],
+      "collidable": true,
+      "rotationSpeed": -0.001,
+      "baseColor": "#e89638",
+      "secondaryColor": "#8c3d16",
+      "shadowTint": "#1f0b12",
+      "atmoColor": "#ffd480",
+      "hasRings": false,
+      "distanceKm": 22800,
+      "radiusKm": 1500
+    }
+  ],
+  "layout": {
+    "fieldSeed": 303,
+    "asteroidDensity": 0.82,
+    "asteroidScaleMult": 1.32,
+    "debrisDensity": 0.52,
+    "debrisScaleMult": 0.96,
+    "debrisCategoryWeights": {
+      "propulsion": 1,
+      "battlefield": 0.95,
+      "station": 0.55,
+      "armada-hull": 0.3
+    },
+    "spawnClearRadius": 88
+  },
+  "megaAccent": "#ff4219",
+  "megaHullColor": "#455261",
+  "asteroidColor": "#735147",
+  "dustColor": "#ffc88a",
+  "bloomStrength": 0.44,
+  "bloomThreshold": 1.12,
+  "gradeTint": [
+    1.06,
+    0.97,
+    0.92
+  ],
+  "sites": [
+    {
+      "id": "solar-forge-origin",
+      "beat": 1,
+      "name": "Solar Forge",
+      "subtitle": "Eclipsed Red Corona",
+      "role": "arrival",
+      "storyNote": "Weave through a treacherous labyrinth of colossal scorched slag-stone monoliths and shattered deep-core mining rigs silhouetted against an eclipsed crimson star.",
+      "anchor": {
+        "type": "origin"
+      },
+      "arrival": {
+        "pos": [
+          0,
+          2,
+          24
+        ],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1200,
+      "gates": [],
+      "derelicts": [],
+      "heroDebris": [
+        {
+          "id": "plasma-reactor-core",
+          "pos": [
+            -68,
+            -32,
+            -165
+          ],
+          "rot": [
+            0.42,
+            0.65,
+            -0.28
+          ],
+          "scale": 16,
+          "spin": [
+            0.02,
+            0.03,
+            -0.015
+          ]
+        },
+        {
+          "id": "ribbed-thruster-bell",
+          "pos": [
+            76,
+            44,
+            -215
+          ],
+          "rot": [
+            0.85,
+            -0.32,
+            0.48
+          ],
+          "scale": 19,
+          "spin": [
+            -0.015,
+            0.022,
+            0.018
+          ]
+        },
+        {
+          "id": "fuel-silo-cluster",
+          "pos": [
+            -92,
+            52,
+            -295
+          ],
+          "rot": [
+            -0.35,
+            0.48,
+            0.62
+          ],
+          "scale": 18,
+          "spin": [
+            0.018,
+            -0.016,
+            0.02
+          ]
+        },
+        {
+          "id": "spaceframe-truss-beam",
+          "pos": [
+            88,
+            -42,
+            -325
+          ],
+          "rot": [
+            0.28,
+            0.92,
+            -0.55
+          ],
+          "scale": 26,
+          "spin": [
+            -0.012,
+            0.015,
+            -0.014
+          ]
+        },
+        {
+          "id": "radiator-wing-array",
+          "pos": [
+            -56,
+            -58,
+            -385
+          ],
+          "rot": [
+            0.55,
+            -0.68,
+            0.25
+          ],
+          "scale": 22,
+          "spin": [
+            0.016,
+            0.018,
+            0.012
+          ]
+        },
+        {
+          "id": "armored-cargo-coffin",
+          "pos": [
+            108,
+            22,
+            -435
+          ],
+          "rot": [
+            -0.45,
+            0.35,
+            0.72
+          ],
+          "scale": 18,
+          "spin": [
+            -0.022,
+            -0.014,
+            0.016
+          ]
+        },
+        {
+          "id": "twin-nacelle-pod",
+          "pos": [
+            -112,
+            14,
+            -470
+          ],
+          "rot": [
+            0.32,
+            1.15,
+            -0.44
+          ],
+          "scale": 20,
+          "spin": [
+            0.014,
+            -0.02,
+            0.01
+          ]
+        },
+        {
+          "id": "hangar-gantry-arch",
+          "pos": [
+            62,
+            76,
+            -510
+          ],
+          "rot": [
+            -0.24,
+            -0.52,
+            0.36
+          ],
+          "scale": 26,
+          "spin": [
+            0.008,
+            0.01,
+            -0.008
+          ]
+        }
+      ],
+      "heroAsteroids": [
+        {
+          "variant": 0,
+          "pos": [
+            -128,
+            22,
+            -195
+          ],
+          "rot": [
+            0.35,
+            0.82,
+            0.24
+          ],
+          "scale": [
+            44,
+            58,
+            36
+          ],
+          "spin": [
+            0.005,
+            0.009,
+            0.004
+          ]
+        },
+        {
+          "variant": 1,
+          "pos": [
+            142,
+            -26,
+            -245
+          ],
+          "rot": [
+            -0.42,
+            1.15,
+            -0.32
+          ],
+          "scale": [
+            54,
+            40,
+            48
+          ],
+          "spin": [
+            -0.007,
+            0.006,
+            0.004
+          ]
+        },
+        {
+          "variant": 2,
+          "pos": [
+            -38,
+            108,
+            -320
+          ],
+          "rot": [
+            0.68,
+            -0.52,
+            0.45
+          ],
+          "scale": [
+            64,
+            30,
+            42
+          ],
+          "spin": [
+            0.004,
+            -0.007,
+            0.005
+          ]
+        },
+        {
+          "variant": 1,
+          "pos": [
+            -168,
+            -62,
+            -430
+          ],
+          "rot": [
+            1.22,
+            0.48,
+            -0.85
+          ],
+          "scale": [
+            56,
+            68,
+            48
+          ],
+          "spin": [
+            -0.005,
+            -0.008,
+            0.004
+          ]
+        },
+        {
+          "variant": 0,
+          "pos": [
+            175,
+            68,
+            -465
+          ],
+          "rot": [
+            0.18,
+            -1.65,
+            0.92
+          ],
+          "scale": [
+            62,
+            50,
+            56
+          ],
+          "spin": [
+            0.004,
+            0.007,
+            -0.005
+          ]
+        }
+      ],
+      "beacons": [],
+      "volumetricClouds": []
+    }
+  ]
+}

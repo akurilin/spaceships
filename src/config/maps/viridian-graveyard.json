@@ -1,0 +1,357 @@
+{
+  "id": "viridian-graveyard",
+  "name": "Viridian Grave",
+  "subtitle": "Emerald Salvage Belt",
+  "tag": "SALVAGE",
+  "description": "A ghostly gothic armada graveyard of severed cathedral-hull ribs, shattered battleship prows, and colossal broken spinal dreadnoughts adrift in luminous jade mist.",
+  "accent": "#48e0a4",
+  "spawn": {
+    "position": [
+      0,
+      2,
+      24
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "roll": 0
+  },
+  "fogColor": "#072926",
+  "fogDensity": 0.00056,
+  "sky": {
+    "deepColor": "#031518",
+    "midColor": "#0e4c45",
+    "nebulaWarm": "#2c9678",
+    "nebulaHot": "#e3de74",
+    "nebulaAccent": "#136e78",
+    "nebulaIntensity": 1,
+    "sunDir": [
+      -0.48,
+      0.44,
+      -0.76
+    ],
+    "sunColor": "#f7f5b2",
+    "sunHalo": "#70d494",
+    "sunAngularRadius": 0.036,
+    "sunHaloScale": 1,
+    "sunGlowPower": 6,
+    "sunStarburst": 0,
+    "eclipsed": false,
+    "sunDistanceAu": 9.5
+  },
+  "lights": {
+    "sunColor": "#f7f2a8",
+    "sunIntensity": 4.3,
+    "hemiSky": "#42c2a2",
+    "hemiGround": "#164257",
+    "hemiIntensity": 0.42,
+    "rimColor": "#e8e45a",
+    "rimIntensity": 0.4
+  },
+  "clouds": {
+    "colors": [
+      "#289977",
+      "#67c496",
+      "#d9d459",
+      "#145966",
+      "#98e0a8"
+    ],
+    "opacity": 0.34,
+    "density": 1
+  },
+  "celestials": [
+    {
+      "id": "viridian-hero",
+      "seed": 1855,
+      "type": "planet",
+      "shaderStyle": "classic",
+      "direction": [
+        -460,
+        175,
+        -840
+      ],
+      "collidable": true,
+      "rotationSpeed": 0.0006,
+      "baseColor": "#3f9982",
+      "secondaryColor": "#174f4c",
+      "shadowTint": "#061c24",
+      "atmoColor": "#9cf0c8",
+      "hasRings": true,
+      "ringColor": "#c7d979",
+      "distanceKm": 220000,
+      "radiusKm": 60000
+    },
+    {
+      "id": "viridian-moon",
+      "seed": 518,
+      "type": "moon",
+      "shaderStyle": "classic",
+      "direction": [
+        420,
+        250,
+        -660
+      ],
+      "collidable": true,
+      "rotationSpeed": -0.001,
+      "baseColor": "#dfd46e",
+      "secondaryColor": "#7a752c",
+      "shadowTint": "#061c24",
+      "atmoColor": "#f7f5a6",
+      "hasRings": false,
+      "distanceKm": 22200,
+      "radiusKm": 2000
+    }
+  ],
+  "layout": {
+    "fieldSeed": 404,
+    "asteroidDensity": 0.16,
+    "asteroidScaleMult": 0.62,
+    "debrisDensity": 0.92,
+    "debrisScaleMult": 1.24,
+    "debrisCategoryWeights": {
+      "armada-hull": 1,
+      "propulsion": 0.92,
+      "battlefield": 0.95,
+      "station": 0.32
+    },
+    "spawnClearRadius": 68
+  },
+  "megaAccent": "#eae844",
+  "megaHullColor": "#34696b",
+  "asteroidColor": "#4e736c",
+  "dustColor": "#d9f7b5",
+  "bloomStrength": 0.42,
+  "bloomThreshold": 1.12,
+  "gradeTint": [
+    0.96,
+    1.04,
+    0.99
+  ],
+  "sites": [
+    {
+      "id": "viridian-graveyard-origin",
+      "beat": 1,
+      "name": "Viridian Grave",
+      "subtitle": "Emerald Salvage Belt",
+      "role": "arrival",
+      "storyNote": "A ghostly gothic armada graveyard of severed cathedral-hull ribs, shattered battleship prows, and colossal broken spinal dreadnoughts adrift in luminous jade mist.",
+      "anchor": {
+        "type": "origin"
+      },
+      "arrival": {
+        "pos": [
+          0,
+          2,
+          24
+        ],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1200,
+      "gates": [],
+      "derelicts": [
+        {
+          "pos": [
+            -198,
+            -48,
+            -320
+          ],
+          "rot": [
+            0.68,
+            0.35,
+            1.12
+          ],
+          "scale": 1.22
+        },
+        {
+          "pos": [
+            165,
+            142,
+            -590
+          ],
+          "rot": [
+            -0.48,
+            -0.45,
+            -0.78
+          ],
+          "scale": 1.32
+        }
+      ],
+      "heroDebris": [
+        {
+          "id": "cathedral-rib-arch",
+          "pos": [
+            -68,
+            18,
+            -185
+          ],
+          "rot": [
+            0.08,
+            0.32,
+            -0.14
+          ],
+          "scale": 30,
+          "spin": [
+            0.004,
+            0.006,
+            -0.003
+          ]
+        },
+        {
+          "id": "gothic-prow-ram",
+          "pos": [
+            -112,
+            42,
+            -285
+          ],
+          "rot": [
+            0.28,
+            0.72,
+            -0.35
+          ],
+          "scale": 28,
+          "spin": [
+            -0.008,
+            0.012,
+            0.006
+          ]
+        },
+        {
+          "id": "command-citadel-spire",
+          "pos": [
+            94,
+            -24,
+            -205
+          ],
+          "rot": [
+            -0.35,
+            -0.48,
+            0.42
+          ],
+          "scale": 23,
+          "spin": [
+            0.01,
+            -0.012,
+            0.008
+          ]
+        },
+        {
+          "id": "broadside-gun-casemate",
+          "pos": [
+            88,
+            44,
+            -315
+          ],
+          "rot": [
+            0.18,
+            -0.95,
+            0.24
+          ],
+          "scale": 24,
+          "spin": [
+            -0.012,
+            0.009,
+            -0.01
+          ]
+        },
+        {
+          "id": "keel-spine-segment",
+          "pos": [
+            -92,
+            -46,
+            -375
+          ],
+          "rot": [
+            -0.25,
+            0.58,
+            0.62
+          ],
+          "scale": 26,
+          "spin": [
+            0.007,
+            0.01,
+            -0.008
+          ]
+        },
+        {
+          "id": "ribbed-thruster-bell",
+          "pos": [
+            86,
+            -36,
+            -445
+          ],
+          "rot": [
+            0.75,
+            0.35,
+            -0.52
+          ],
+          "scale": 24,
+          "spin": [
+            -0.01,
+            -0.008,
+            0.012
+          ]
+        },
+        {
+          "id": "curved-armor-plate",
+          "pos": [
+            -116,
+            66,
+            -460
+          ],
+          "rot": [
+            0.42,
+            -0.65,
+            0.85
+          ],
+          "scale": 24,
+          "spin": [
+            0.012,
+            0.01,
+            0.008
+          ]
+        },
+        {
+          "id": "sheared-strike-wing",
+          "pos": [
+            108,
+            -48,
+            -155
+          ],
+          "rot": [
+            0.55,
+            0.42,
+            -0.35
+          ],
+          "scale": 16,
+          "spin": [
+            0.02,
+            -0.018,
+            0.015
+          ]
+        },
+        {
+          "id": "turret-barbette-ring",
+          "pos": [
+            -74,
+            -28,
+            -128
+          ],
+          "rot": [
+            0.48,
+            0.85,
+            -0.42
+          ],
+          "scale": 13,
+          "spin": [
+            -0.022,
+            0.02,
+            0.018
+          ]
+        }
+      ],
+      "heroAsteroids": [],
+      "beacons": [],
+      "volumetricClouds": []
+    }
+  ]
+}

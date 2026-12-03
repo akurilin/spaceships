@@ -33,17 +33,6 @@ function normalizeVec3(v, fallback = [0, 0, -1]) {
   return [arr[0] / len, arr[1] / len, arr[2] / len];
 }
 
-function roundNum(n, decimals = 4) {
-  if (!Number.isFinite(n)) return 0;
-  const f = Math.pow(10, decimals);
-  return Math.round(n * f) / f;
-}
-
-function roundVec(v, decimals = 2) {
-  if (!Array.isArray(v)) return v;
-  return v.map((n) => roundNum(n, decimals));
-}
-
 /**
  * Hydrates a declarative JSON map object into the runtime format expected by
  * SpaceEnvironment, skybox, dynamicLighting, and the 2D level editor.
@@ -106,104 +95,23 @@ export function serializeMapData(map) {
         out.lights[key] = formatColorHex(out.lights[key]);
       }
     }
-    if (out.lights.planetBounceDir) {
-      out.lights.planetBounceDir = roundVec(out.lights.planetBounceDir, 4);
+  }
+
+  // Preserve authored vectors exactly. Normalizing or rounding at AU scale moves entire sites.
+  for (const body of out.celestials ?? []) {
+    if (Number.isFinite(body.distance)) {
+      if (body.distanceAu != null) {
+        body.distanceAu = body.distance / UNITS_PER_AU;
+        delete body.distanceKm;
+      } else {
+        body.distanceKm = body.distance / UNITS_PER_KM;
+      }
+      delete body.distance;
     }
-  }
-
-  if (out.sky?.sunDir) {
-    out.sky.sunDir = roundVec(normalizeVec3(out.sky.sunDir), 4);
-  }
-
-  if (Array.isArray(out.celestials)) {
-    out.celestials = out.celestials.map((c) => {
-      const next = { ...c };
-      if (next.direction) {
-        next.direction = roundVec(normalizeVec3(next.direction), 5);
-      }
-      if (Number.isFinite(next.distance)) {
-        const distKm = next.distance / UNITS_PER_KM;
-        if (distKm >= 1_500_000) {
-          next.distanceAu = roundNum(next.distance / UNITS_PER_AU, 4);
-          delete next.distanceKm;
-        } else {
-          next.distanceKm = roundNum(distKm, 1);
-          delete next.distanceAu;
-        }
-        delete next.distance;
-      }
-      if (Number.isFinite(next.radius)) {
-        next.radiusKm = roundNum(next.radius / UNITS_PER_KM, 1);
-        delete next.radius;
-      }
-      return next;
-    });
-  }
-
-  if (Array.isArray(out.sites)) {
-    out.sites = out.sites.map((site) => {
-      const s = { ...site };
-      if (s.anchor?.offsetDir) {
-        s.anchor = { ...s.anchor, offsetDir: roundVec(normalizeVec3(s.anchor.offsetDir), 4) };
-      }
-      if (s.anchor?.altitudeKm != null) {
-        s.anchor = { ...s.anchor, altitudeKm: roundNum(s.anchor.altitudeKm, 1) };
-      }
-      if (s.arrival?.pos) {
-        s.arrival = {
-          ...s.arrival,
-          pos: roundVec(s.arrival.pos, 1),
-          yaw: roundNum(s.arrival.yaw ?? 0, 3),
-          pitch: roundNum(s.arrival.pitch ?? 0, 3)
-        };
-      }
-      if (Array.isArray(s.gates)) {
-        s.gates = s.gates.map((g) => ({
-          ...g,
-          pos: roundVec(g.pos, 1),
-          rot: roundVec(g.rot || [0, 0, 0], 3),
-          r: roundNum(g.r ?? 46, 1)
-        }));
-      }
-      if (Array.isArray(s.derelicts)) {
-        s.derelicts = s.derelicts.map((d) => ({
-          ...d,
-          pos: roundVec(d.pos, 1),
-          rot: roundVec(d.rot || [0, 0, 0], 3),
-          scale: roundNum(d.scale ?? 1.1, 3)
-        }));
-      }
-      if (Array.isArray(s.heroDebris)) {
-        s.heroDebris = s.heroDebris.map((h) => ({
-          ...h,
-          pos: roundVec(h.pos, 1),
-          rot: roundVec(h.rot || [0, 0, 0], 3),
-          scale: Array.isArray(h.scale) ? roundVec(h.scale, 1) : roundNum(h.scale ?? 18, 1)
-        }));
-      }
-      if (Array.isArray(s.heroAsteroids)) {
-        s.heroAsteroids = s.heroAsteroids.map((a) => ({
-          ...a,
-          pos: roundVec(a.pos, 1),
-          rot: roundVec(a.rot || [0, 0, 0], 3),
-          scale: Array.isArray(a.scale) ? roundVec(a.scale, 1) : roundNum(a.scale ?? 42, 1)
-        }));
-      }
-      if (Array.isArray(s.beacons)) {
-        s.beacons = s.beacons.map((b) => ({
-          ...b,
-          pos: roundVec(b.pos, 1)
-        }));
-      }
-      if (Array.isArray(s.volumetricClouds)) {
-        s.volumetricClouds = s.volumetricClouds.map((v) => ({
-          ...v,
-          center: roundVec(v.center, 1),
-          halfSize: v.halfSize ? roundVec(v.halfSize, 1) : undefined
-        }));
-      }
-      return s;
-    });
+    if (Number.isFinite(body.radius)) {
+      body.radiusKm = body.radius / UNITS_PER_KM;
+      delete body.radius;
+    }
   }
 
   return out;
@@ -254,42 +162,6 @@ export function resolveSiteWorldAnchor(site, celestialsById) {
 }
 
 /**
- * Returns a list of normalized Site definitions for any map.
- * Maps that define `map.sites` return those directly; legacy single-layout maps
- * synthesize a single virtual Site at the origin so the 2D editor works on every map.
- */
-export function getMapSites(map) {
-  if (Array.isArray(map?.sites) && map.sites.length > 0) {
-    return map.sites;
-  }
-  const layout = map?.layout || {};
-  return [
-    {
-      id: `${map?.id || 'sector'}-origin`,
-      beat: 1,
-      name: map?.name || 'Origin Sector',
-      subtitle: map?.subtitle || 'Primary Orbital Zone',
-      role: 'arrival',
-      storyNote: map?.description || '',
-      anchor: { type: 'origin' },
-      arrival: {
-        pos: map?.spawn?.position ? [...map.spawn.position] : [0, 2, 24],
-        yaw: map?.spawn?.yaw ?? 0,
-        pitch: map?.spawn?.pitch ?? 0
-      },
-      radius: 1200,
-      gates: layout.gates || [],
-      derelicts: layout.derelicts || [],
-      heroDebris: layout.heroDebris || [],
-      heroAsteroids: layout.heroAsteroids || [],
-      beacons: [],
-      volumetricClouds: map?.volumetricClouds || [],
-      _synthetic: true
-    }
-  ];
-}
-
-/**
  * Resolves all celestials and sites for a map into float64 world positions.
  */
 export function resolveMapAnchors(map) {
@@ -300,7 +172,7 @@ export function resolveMapAnchors(map) {
     return { spec, pos };
   });
 
-  const sites = getMapSites(map).map((site) => ({
+  const sites = map.sites.map((site) => ({
     site,
     pos: resolveSiteWorldAnchor(site, celestialsById)
   }));

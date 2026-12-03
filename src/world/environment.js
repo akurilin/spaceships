@@ -1147,7 +1147,6 @@ export class SpaceEnvironment {
    */
   rebuildSiteGeometry(sector = this.sector, { rebuildNebula = true } = {}) {
     this.sector = sector;
-    const layout = sector.layout || {};
 
     // Dispose megaGroup geometries & materials, keeping cached _megaPBR textures alive
     const sharedTex = this._megaPBR ? new Set(Object.values(this._megaPBR).filter(Boolean)) : new Set();
@@ -1234,7 +1233,6 @@ export class SpaceEnvironment {
     const allBeacons = [];
     const allVolumetricClouds = [];
 
-    const hasExplicitSites = Array.isArray(sector.sites) && sector.sites.length > 0;
     for (const entry of resolved.sites) {
       const { site, pos: anchorArr } = entry;
       const anchorScene = new THREE.Vector3(
@@ -1292,32 +1290,8 @@ export class SpaceEnvironment {
       }
     }
 
-    // Legacy fallback: maps with top-level volumetricClouds outside sites
-    if (hasExplicitSites && Array.isArray(sector.volumetricClouds)) {
-      for (const v of sector.volumetricClouds) {
-        allVolumetricClouds.push({
-          ...v,
-          center: [
-            (v.center?.[0] ?? 0) + shift.x,
-            (v.center?.[1] ?? 0) + shift.y,
-            (v.center?.[2] ?? 0) + shift.z
-          ]
-        });
-      }
-    }
-
-    // Per-map Dead Ring-Gate wrecks
-    const gateSpecs = hasExplicitSites || Array.isArray(layout.gates)
-      ? allGates
-      : [
-          { pos: [0 + shift.x, 4 + shift.y, -148 + shift.z], rot: [0.22, 0.12, 0.4], r: 42 },
-          { pos: [-78 + shift.x, 28 + shift.y, -325 + shift.z], rot: [-0.38, 0.46, 1.9], r: 44 },
-          { pos: [65 + shift.x, -12 + shift.y, -495 + shift.z], rot: [0.5, -0.38, -0.9], r: 46 },
-          { pos: [175 + shift.x, 42 + shift.y, -265 + shift.z], rot: [0.14, -1.12, 2.6], r: 42 },
-          { pos: [-160 + shift.x, -26 + shift.y, -115 + shift.z], rot: [-0.45, 1.05, -2.2], r: 44 }
-        ];
-
-    gateSpecs.forEach((spec, idx) => {
+    // Build the gates from all resolved site anchors.
+    allGates.forEach((spec, idx) => {
       const built = createHyperRingGate(
         megaHullMat,
         megaDarkMat,
@@ -1342,16 +1316,9 @@ export class SpaceEnvironment {
     });
 
     // Colossal 24-ribbed Derelict Spinal Vessels
-    const wreckSpecs = hasExplicitSites || Array.isArray(layout.derelicts)
-      ? allDerelicts
-      : [
-          { pos: [148 + shift.x, 72 + shift.y, -300 + shift.z], rot: [0.42, 0.25, -0.68], scale: 1.15 },
-          { pos: [-188 + shift.x, -35 + shift.y, -365 + shift.z], rot: [-0.35, 0.5, 0.85], scale: 1.05 },
-          { pos: [35 + shift.x, 145 + shift.y, -545 + shift.z], rot: [0.78, -0.3, 0.52], scale: 1.35 }
-        ];
     let derelictProto = null;
-    for (let i = 0; i < wreckSpecs.length; i++) {
-      const w = wreckSpecs[i];
+    for (let i = 0; i < allDerelicts.length; i++) {
+      const w = allDerelicts[i];
       let wreck;
       if (i === 0) {
         derelictProto = createHyperDerelictStation(
