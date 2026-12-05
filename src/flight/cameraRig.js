@@ -57,10 +57,16 @@ const FREE_LOOK_ORBIT_RATE = 24.0; // 1/s crisp angular tracking while held
 const FREE_LOOK_SNAP_RATE = 15.0; // 1/s fast return behind the ship on release
 const FREE_LOOK_ENTRY_DECAY = 12.0; // 1/s eases out initial chase-lag offset on entry
 const FREE_LOOK_TURN_FADE_ANGLE = 0.5; // rad: fade chase turn-lead offsets out as camera orbits away
-const FREE_LOOK_SETTLE_EPS = 0.002;
+const FREE_LOOK_SETTLE_EPS = 1e-5; // rad (< 0.01 px at 1440p) so snap-back finishes invisibly
 
 function wrapAngle(rad) {
   return Math.atan2(Math.sin(rad), Math.cos(rad));
+}
+
+/** Post-lerp discrete lag factor for exponential lerp(1 - exp(-rate*dt)): limit 1/rate as dt -> 0. */
+function discreteLagPost(rate, dt) {
+  const u = rate * dt;
+  return u > 1e-5 ? dt / Math.expm1(u) : 1 / rate;
 }
 
 export class CameraRig {
@@ -111,8 +117,13 @@ export class CameraRig {
     this._freeLookBaseElev = 0.05;
     this._freeLookEntryPosOffset = new THREE.Vector3();
     this._freeLookEntryLookOffset = new THREE.Vector3();
+    this._orbitCenter = new THREE.Vector3();
     this._orbitPivot = new THREE.Vector3();
     this._orbitPos = new THREE.Vector3();
+    this._entryBasePivot = new THREE.Vector3();
+    this._entryBasePos = new THREE.Vector3();
+    this._exitPostPos = new THREE.Vector3();
+    this._exitLookTarget = new THREE.Vector3();
     this._gazeDir = new THREE.Vector3();
   }
 
@@ -360,10 +371,11 @@ export class CameraRig {
         .addScaledVector(this._shipForward, -followDist)
         .addScaledVector(this._shipUp, followHeight + pitchVertOffset)
         .addScaledVector(this._shipRight, turnSideOffset);
-      // Velocity feed-forward cancels linear chase-lerp lag (only needed in non-aim chase mode;
-      // aim mode places the camera directly on the slerped sphere around the ship).
+      // Exact discrete velocity feed-forward cancels per-frame chase-lerp lag at any dt/speed
+      // (only needed in non-aim chase mode; aim mode sits directly on the slerped sphere).
+      const chasePosSmooth = this._chasePosSmooth(warpBlend);
       if (!aimModeActive && flight.velocity) {
-        this._desiredPos.addScaledVector(flight.velocity, 1 / this._chasePosSmooth(warpBlend));
+        this._desiredPos.addScaledVector(flight.velocity, discreteLagPost(chasePosSmooth, dt));
       }
 
       // Subtle micro-vibration during full afterburner boost or warp-exit deceleration
@@ -422,7 +434,7 @@ export class CameraRig {
       const lookSmooth = THREE.MathUtils.lerp(CHASE_LOOK_SMOOTHING, WARP_LOOK_SMOOTHING, warpBlend);
       const effectiveLookAhead = aimModeActive
         ? CHASE_LOOK_AHEAD
-        : Math.max(8, CHASE_LOOK_AHEAD - (flight.speed ?? 0) / lookSmooth);
+        : Math.max(8, CHASE_LOOK_AHEAD - (flight.speed ?? 0) * discreteLagPost(lookSmooth, dt));
       const rayT = followDist / (followDist + effectiveLookAhead);
       const pivotHeight = THREE.MathUtils.lerp(followHeight, CHASE_LOOK_HEIGHT, rayT);
       const camAbovePivot = followHeight - pivotHeight;
@@ -441,7 +453,7 @@ export class CameraRig {
         Math.abs(this.smoothFreeLookPitch) > FREE_LOOK_SETTLE_EPS;
 
       if (freeLookActiveOrSettling) {
-        const angleMag = Math.hypot(this.smoothFreeLookYaw, this.smoothFreeLookPitch);
+        const angleMag = Math.hypot(wrapAngle(this.smoothFreeLookYaw), this.smoothFreeLookPitch);
         const chaseWeight = 1 - THREE.MathUtils.clamp(angleMag / FREE_LOOK_TURN_FADE_ANGLE, 0, 1);
         const elev = THREE.MathUtils.clamp(
           baseElev - this.smoothFreeLookPitch,
@@ -453,12 +465,15 @@ export class CameraRig {
         const sinY = Math.sin(this.smoothFreeLookYaw);
         const cosY = Math.cos(this.smoothFreeLookYaw);
 
-        this._orbitPivot.copy(flight.position).addScaledVector(this._shipUp, pivotHeight);
+        this._orbitCenter.copy(flight.position).addScaledVector(this._shipUp, pivotHeight);
+        this._orbitPivot.copy(this._orbitCenter);
         if (!aimModeActive) {
           this._orbitPivot.addScaledVector(this._shipRight, flight.turnX * 3.4 * rayT * chaseWeight);
         }
+        // Build camera position from the vertical ship axis (not the laterally-shifted look pivot)
+        // so turning doesn't double-apply lateral offset
         this._orbitPos
-          .copy(this._orbitPivot)
+          .copy(this._orbitCenter)
           .addScaledVector(this._shipRight, orbitRadius * cosE * sinY + turnSideOffset * chaseWeight)
           .addScaledVector(this._shipUp, orbitRadius * sinE + pitchVertOffset * chaseWeight)
           .addScaledVector(this._shipForward, -orbitRadius * cosE * cosY)
@@ -472,13 +487,26 @@ export class CameraRig {
             this.currentPos.addScaledVector(flight.velocity, dt);
             this.currentLook.addScaledVector(flight.velocity, dt);
           }
-          this._freeLookEntryPosOffset.copy(this.currentPos).sub(this._orbitPos);
+          // Capture fresh entry residuals against the zero-angle orbit pose so a simultaneous
+          // first-frame mouse flick rotates cleanly on the sphere instead of cutting inward
+          this._entryBasePivot.copy(this._orbitCenter);
+          if (!aimModeActive) {
+            this._entryBasePivot.addScaledVector(this._shipRight, flight.turnX * 3.4 * rayT);
+          }
+          this._entryBasePos
+            .copy(flight.position)
+            .addScaledVector(this._shipRight, turnSideOffset)
+            .addScaledVector(this._shipUp, followHeight + pitchVertOffset)
+            .addScaledVector(this._shipForward, -followDist)
+            .add(this._smoothShake);
+
+          this._freeLookEntryPosOffset.copy(this.currentPos).sub(this._entryBasePos);
           // Project current look target onto the pivot's distance along the live gaze ray
           // so entry has zero angular shift without carrying a 34-unit forward offset into orbit
           this._gazeDir.subVectors(this.currentLook, this.currentPos);
           if (this._gazeDir.lengthSq() > 1e-6) {
-            this._gazeDir.normalize().multiplyScalar(this.currentPos.distanceTo(this._orbitPivot));
-            this._freeLookEntryLookOffset.copy(this.currentPos).add(this._gazeDir).sub(this._orbitPivot);
+            this._gazeDir.normalize().multiplyScalar(this.currentPos.distanceTo(this._entryBasePivot));
+            this._freeLookEntryLookOffset.copy(this.currentPos).add(this._gazeDir).sub(this._entryBasePivot);
           } else {
             this._freeLookEntryLookOffset.set(0, 0, 0);
           }
@@ -497,15 +525,51 @@ export class CameraRig {
         }
       } else if (this._inFreeLook) {
         this.resetFreeLook();
-        // Hand position & look cleanly to this frame's aim/chase pose along the same gaze ray
-        // so releasing Alt has zero 1-frame velocity hitch
+        this._gazeDir.subVectors(this.currentLook, this.currentPos);
+        const hasGaze = this._gazeDir.lengthSq() > 1e-6;
+        if (hasGaze) this._gazeDir.normalize();
+
         if (aimModeActive) {
-          this.currentPos.copy(this._desiredPos);
-          this.currentLook.copy(this._desiredLook);
-        } else {
-          this.currentLook.copy(this._desiredLook);
+          // Carry the outgoing orbit pose into the current ship frame, project look along the
+          // live gaze ray onto the incoming target distance, and let aim-cam entry offsets
+          // absorb any sub-pixel residual smoothly without snapping or losing slerp
           if (flight.velocity) {
-            this.currentLook.addScaledVector(flight.velocity, -1 / lookSmooth);
+            this.currentPos.addScaledVector(flight.velocity, dt);
+            this.currentLook.addScaledVector(flight.velocity, dt);
+          }
+          if (hasGaze) {
+            this._exitLookTarget
+              .copy(this.currentPos)
+              .addScaledVector(this._gazeDir, this.currentPos.distanceTo(this._desiredLook));
+          } else {
+            this._exitLookTarget.copy(this._desiredLook);
+          }
+          this._usingAimCam = true;
+          this._aimCamEntryPosOffset.copy(this.currentPos).sub(this._desiredPos);
+          this._aimCamEntryLookOffset.copy(this._exitLookTarget).sub(this._desiredLook);
+        } else {
+          // In chase mode, leave currentPos at t-dt so the upcoming chase lerp advances it cleanly
+          // to p_n + off, and seed currentLook by inverting the upcoming look lerp so the rendered
+          // camera gaze stays strictly continuous along the outgoing ray across the exit frame
+          const posAlpha = 1 - Math.exp(-chasePosSmooth * dt);
+          const lookQ = Math.exp(-lookSmooth * dt);
+          this._exitPostPos.copy(this.currentPos).lerp(this._desiredPos, posAlpha);
+          this._exitLookTarget.copy(this._desiredLook);
+          if (flight.velocity) {
+            this._exitLookTarget.addScaledVector(flight.velocity, -discreteLagPost(lookSmooth, dt));
+          }
+          if (hasGaze) {
+            const lookDist = this._exitPostPos.distanceTo(this._exitLookTarget);
+            this._exitLookTarget.copy(this._exitPostPos).addScaledVector(this._gazeDir, lookDist);
+          }
+          if (lookQ > 1e-4) {
+            this.currentLook
+              .copy(this._exitLookTarget)
+              .sub(this._desiredLook)
+              .divideScalar(lookQ)
+              .add(this._desiredLook);
+          } else {
+            this.currentLook.copy(this._exitLookTarget);
           }
         }
       }
@@ -535,8 +599,6 @@ export class CameraRig {
       this.currentPos.copy(this._desiredPos).add(this._aimCamEntryPosOffset);
       this.currentLook.copy(this._desiredLook).add(this._aimCamEntryLookOffset);
       this.currentUp.copy(this._desiredUp);
-    } else if (aimModeActive && this._inFreeLook) {
-      this._usingAimCam = false;
     }
 
     this.camera.position.copy(this.currentPos);
