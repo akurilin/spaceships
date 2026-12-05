@@ -369,12 +369,17 @@ export function createObjectInspector({
       });
     }
 
-    // 5. Story / Mission Sites (interplanetary navigation waypoints when outside site radius;
-    //    suppress distant overlapping site markers that collapse onto the same screen pixel)
+    // 5. Story / Mission Sites (only for sites that don't already have an enabled warp beacon,
+    //    avoiding duplicate markers on top of the always-on Warp Beacon HUD)
+    const warpBeaconSites = new Set(
+      (environment.beacons || [])
+        .filter((b) => b.enabled !== false && (b.kind === 'warp' || b.spec?.kind === 'warp') && b.siteId)
+        .map((b) => b.siteId)
+    );
     if (Array.isArray(environment.sites) && environment.sites.length > 1) {
       const siteCandidates = [];
       for (const s of environment.sites) {
-        if (s.spec?._synthetic) continue;
+        if (s.spec?._synthetic || warpBeaconSites.has(s.id)) continue;
         const dist = shipPosition.distanceTo(s.position);
         const minRange = Math.max(900, (s.radius || 1000) * 1.15);
         if (dist < minRange) continue;
@@ -406,9 +411,11 @@ export function createObjectInspector({
       }
     }
 
-    // 6. Objective & Story Beacons (visible inside/near their Site)
+    // 6. Objective & Story Beacons (visible inside/near their Site; warp beacons live on WarpBeaconHud)
     if (Array.isArray(environment.beacons)) {
       for (const b of environment.beacons) {
+        if (b.enabled === false || b.spec?.enabled === false) continue;
+        if (b.kind === 'warp' || b.spec?.kind === 'warp') continue;
         const dist = shipPosition.distanceTo(b.group.position);
         const maxBeaconRange = b.spec.maxRange ?? 2600;
         if (dist > maxBeaconRange) continue;

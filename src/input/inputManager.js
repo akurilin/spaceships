@@ -10,7 +10,7 @@ const KEYS_STEER_DOWN = ['ArrowDown'];
 const KEYS_ROLL_LEFT = ['KeyQ'];
 const KEYS_ROLL_RIGHT = ['KeyE'];
 const KEY_ALL_STOP = 'KeyX';
-const KEYS_HYPERSPEED = ['ShiftLeft', 'ShiftRight']; // hold to charge & sustain hyperspeed
+const KEYS_INTERACT = ['KeyF']; // press F while aiming at a warp beacon to engage autopilot warp
 const KEYS_FREE_LOOK = ['AltLeft', 'AltRight']; // hold to orbit camera around ship without steering
 
 export class InputManager {
@@ -26,6 +26,7 @@ export class InputManager {
     rollRightBtn,
     onHangarDrag,
     onAllStop,
+    onWarpTrigger,
     onWheelZoom,
     onCenterAim
   }) {
@@ -40,6 +41,7 @@ export class InputManager {
     this.rollRightBtn = rollRightBtn;
     this.onHangarDrag = onHangarDrag;
     this.onAllStop = onAllStop;
+    this.onWarpTrigger = onWarpTrigger;
     this.onWheelZoom = onWheelZoom;
     this.onCenterAim = onCenterAim;
 
@@ -76,6 +78,10 @@ export class InputManager {
     this.mouseDeltaX = 0;
     this.mouseDeltaY = 0;
     this.pointerLocked = false;
+    // Unlocked desktop mouse cursor coordinates (for mousing over HUD warp beacons)
+    this.pointerX = 0;
+    this.pointerY = 0;
+    this.hasPointerPos = false;
 
     // Free-look mouse travel accumulated while Alt/Option is held in flight
     this.freeLookDeltaX = 0;
@@ -121,6 +127,11 @@ export class InputManager {
   /** True when desktop pointer lock is active on the flight viewport. */
   isPointerLocked() {
     return this.pointerLocked;
+  }
+
+  /** Latest unlocked mouse cursor position in viewport pixels (null until moved). */
+  getPointerPos() {
+    return this.hasPointerPos ? { x: this.pointerX, y: this.pointerY } : null;
   }
 
   /** Returns and clears accumulated pointer-locked steering mouse travel since the previous frame. */
@@ -177,7 +188,15 @@ export class InputManager {
     });
 
     document.addEventListener('mousemove', (e) => {
-      if (!this.pointerLocked || !this.flightActive) return;
+      if (!this.flightActive) return;
+      if (!this.pointerLocked) {
+        if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+          this.pointerX = e.clientX;
+          this.pointerY = e.clientY;
+          this.hasPointerPos = true;
+        }
+        return;
+      }
       // Safety net: clear any missed Alt keyup if a real hardware event reports Alt is up
       if (e.isTrusted && !e.altKey && !e.getModifierState?.('AltGraph')) {
         for (const k of KEYS_FREE_LOOK) this.keys.delete(k);
@@ -211,6 +230,7 @@ export class InputManager {
       }
       this.keys.add(e.code);
       if (this.flightActive && e.code === KEY_ALL_STOP && !e.repeat) this.onAllStop?.();
+      if (this.flightActive && KEYS_INTERACT.includes(e.code) && !e.repeat) this.onWarpTrigger?.();
     });
 
     window.addEventListener('keyup', (e) => {
@@ -352,7 +372,9 @@ export class InputManager {
       this.touchBrake = v;
     });
     bindHold(this.warpBtn, (v) => {
+      const was = this.touchWarp;
       this.touchWarp = v;
+      if (v && !was) this.onWarpTrigger?.();
     });
     bindHold(this.rollLeftBtn, (v) => {
       this.touchRollLeft = v;
@@ -440,15 +462,12 @@ export class InputManager {
     const roll = clamp1(
       axis(KEYS_ROLL_LEFT, KEYS_ROLL_RIGHT) + (this.touchRollRight ? 1 : 0) - (this.touchRollLeft ? 1 : 0)
     );
-    const hyperspeed = this.touchWarp || KEYS_HYPERSPEED.some((k) => this.keys.has(k));
-
     return {
       steerX,
       steerY,
       throttle,
       strafe,
       roll,
-      hyperspeed,
       freeLook,
       hasDirectSteer,
       pointerLocked: this.pointerLocked

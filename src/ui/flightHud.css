@@ -725,6 +725,18 @@
   fill: #e05644;
 }
 
+.fhud-blip-warp {
+  fill: rgba(108, 228, 255, 0.28);
+  stroke: #7aeaff;
+  stroke-width: 1.05;
+}
+
+.fhud-blip-warp.is-active {
+  fill: #fff3c4;
+  stroke: #ffffff;
+  stroke-width: 1.25;
+}
+
 /* ======================== RESPONSIVE / MOBILE ADJUSTMENTS ======================== */
 @media (max-width: 900px) {
   .fhud-speed-cluster {

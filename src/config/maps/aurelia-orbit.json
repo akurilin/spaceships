@@ -207,6 +207,15 @@
       "heroAsteroids": [],
       "beacons": [
         {
+          "id": "warp-helios-4",
+          "name": "Relay Helios-4",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 6, -42],
+          "color": "#6ce4ff"
+        },
+        {
           "id": "helios-black-box",
           "name": "Helios-4 Black Box",
           "subtitle": "Encrypted Flight Recorder",
@@ -279,6 +288,15 @@
       ],
       "beacons": [
         {
+          "id": "warp-vespera-wake",
+          "name": "Vespera Ambush Wake",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 12, 220],
+          "color": "#6ce4ff"
+        },
+        {
           "id": "vespera-spoof-buoy",
           "name": "Spoofed Relay Buoy",
           "subtitle": "Hijacked Jump Vector",
@@ -301,7 +319,7 @@
       "anchor": {
         "type": "celestial",
         "celestialId": "aurelia-giant",
-        "offsetDir": [0.34, -0.14, 0.93],
+        "offsetDir": [-0.64, -0.18, -0.75],
         "altitudeKm": 42000
       },
       "arrival": {
@@ -347,6 +365,15 @@
         { "variant": 2, "pos": [245, -62, -2290], "rot": [-0.35, -0.72, 0.4], "scale": [58, 48, 42], "spin": [-0.002, 0.003, 0] }
       ],
       "beacons": [
+        {
+          "id": "warp-shroud-outpost",
+          "name": "The Ember Shroud",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 140, 1050],
+          "color": "#6ce4ff"
+        },
         {
           "id": "shroud-outpost-core",
           "name": "Shroud Outpost Core",

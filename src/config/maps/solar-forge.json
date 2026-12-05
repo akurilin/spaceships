@@ -420,7 +420,120 @@
           ]
         }
       ],
-      "beacons": [],
+      "beacons": [
+        {
+          "id": "warp-solar-forge",
+          "name": "Solar Forge",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 8, -48],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "slag-ix-anchor",
+      "beat": 2,
+      "name": "Slag-IX Relay",
+      "subtitle": "Scorched Moon Orbit",
+      "role": "exploration",
+      "storyNote": "Deep-core extraction rigs adrift over Slag-IX's volcanic terminator.",
+      "nextSiteId": "pyreia-ring-shelf",
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "forge-moon",
+        "offsetDir": [-0.45, -0.18, 0.87],
+        "altitudeKm": 1500
+      },
+      "arrival": {
+        "pos": [0, 10, 210],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1100,
+      "ambient": {
+        "asteroidDensity": 0.72,
+        "debrisDensity": 0.45
+      },
+      "gates": [],
+      "derelicts": [],
+      "heroDebris": [
+        { "id": "plasma-reactor-core", "pos": [-74, 18, -190], "rot": [0.35, 0.55, -0.25], "scale": 19, "spin": [0.012, 0.016, 0] },
+        { "id": "ribbed-thruster-bell", "pos": [82, -26, -245], "rot": [0.72, -0.38, 0.42], "scale": 21, "spin": [-0.008, 0.014, 0.008] },
+        { "id": "fuel-silo-cluster", "pos": [24, 48, -320], "rot": [-0.28, 0.62, 0.35], "scale": 20, "spin": [0.006, -0.01, 0] }
+      ],
+      "heroAsteroids": [
+        { "variant": 1, "pos": [-128, -32, -145], "rot": [0.5, 1.1, -0.3], "scale": [52, 46, 44], "spin": [0.003, 0.005, 0.002] },
+        { "variant": 0, "pos": [134, 28, -295], "rot": [-0.2, 0.8, 0.6], "scale": [58, 48, 50], "spin": [-0.003, 0.004, 0.003] }
+      ],
+      "beacons": [
+        {
+          "id": "warp-slag-ix",
+          "name": "Slag-IX Relay",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 12, 210],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "pyreia-ring-shelf",
+      "beat": 3,
+      "name": "Pyreia Ring Shelf",
+      "subtitle": "Ember Giant Overlook",
+      "role": "climax",
+      "storyNote": "Fractured ring-gate anchorage perched along Pyreia's glowing dust rings.",
+      "nextSiteId": null,
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "forge-hero",
+        "offsetDir": [0.66, -0.18, 0.73],
+        "altitudeKm": 30000
+      },
+      "arrival": {
+        "pos": [0, 12, 240],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1400,
+      "ambient": {
+        "asteroidDensity": 0.56,
+        "debrisDensity": 0.42
+      },
+      "gates": [
+        {
+          "name": "Pyreia Corona Ring",
+          "subtitle": "Scorched Transit Gate",
+          "pos": [-38, 16, -295],
+          "rot": [0.18, -0.45, 0.32],
+          "r": 52,
+          "static": true
+        }
+      ],
+      "derelicts": [],
+      "heroDebris": [
+        { "id": "hangar-gantry-arch", "pos": [94, 22, -210], "rot": [-0.2, -0.52, 0.3], "scale": 25, "spin": [0.006, 0.008, 0] },
+        { "id": "radiator-wing-array", "pos": [-96, -34, -240], "rot": [0.42, 0.72, -0.35], "scale": 24, "spin": [0.008, -0.01, 0] }
+      ],
+      "heroAsteroids": [
+        { "variant": 2, "pos": [146, -42, -310], "rot": [0.6, -0.4, 0.3], "scale": [62, 42, 50], "spin": [0.002, -0.004, 0.003] }
+      ],
+      "beacons": [
+        {
+          "id": "warp-pyreia-shelf",
+          "name": "Pyreia Ring Shelf",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 14, 240],
+          "color": "#6ce4ff"
+        }
+      ],
       "volumetricClouds": []
     }
   ]

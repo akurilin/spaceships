@@ -123,6 +123,7 @@ export function createLevelEditor({
                 <button class="le-add-item" type="button" data-le-add="asteroid"><span>Hero Asteroid</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.asteroid}"></span></button>
                 <button class="le-add-item" type="button" data-le-add="gate"><span>Dead Ring Gate</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.gate}"></span></button>
                 <button class="le-add-item" type="button" data-le-add="derelict"><span>Derelict Station</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.derelict}"></span></button>
+                <button class="le-add-item" type="button" data-le-add="warpBeacon"><span>Warp Beacon</span><span class="le-add-swatch" style="background:#6ce4ff"></span></button>
                 <button class="le-add-item" type="button" data-le-add="beacon"><span>Story Beacon</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.beacon}"></span></button>
                 <button class="le-add-item" type="button" data-le-add="cloud"><span>Volumetric Cloud</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.cloud}"></span></button>
               </div>
@@ -1429,6 +1430,8 @@ export function createLevelEditor({
         </div>
       `;
     } else if (selection.kind === 'beacon') {
+      const bKind = entity.kind === 'warp' ? 'warp' : 'objective';
+      const bEnabled = entity.enabled !== false;
       extraHtml = `
         <div class="le-field">
           <label class="le-label"><span>Beacon Name</span></label>
@@ -1440,8 +1443,24 @@ export function createLevelEditor({
         </div>
         <div class="le-field-grid2">
           <div class="le-field">
+            <label class="le-label"><span>Beacon Kind</span></label>
+            <select class="le-select" data-bind="ent-beacon-kind">
+              <option value="warp"${bKind === 'warp' ? ' selected' : ''}>Warp Beacon</option>
+              <option value="objective"${bKind === 'objective' ? ' selected' : ''}>Story Objective</option>
+            </select>
+          </div>
+          <div class="le-field">
+            <label class="le-label"><span>Enabled</span></label>
+            <label style="display:flex;align-items:center;gap:6px;height:28px;font-size:11px;color:#d6e4ee">
+              <input type="checkbox"${bEnabled ? ' checked' : ''} data-bind="ent-beacon-enabled" />
+              <span>${bEnabled ? 'Active' : 'Hidden'}</span>
+            </label>
+          </div>
+        </div>
+        <div class="le-field-grid2">
+          <div class="le-field">
             <label class="le-label"><span>Signal Color</span></label>
-            <input class="le-input" type="color" value="${escapeHtml(entity.color || '#f6c15c')}" data-bind="ent-color" style="height:28px;padding:2px" />
+            <input class="le-input" type="color" value="${escapeHtml(entity.color || (bKind === 'warp' ? '#6ce4ff' : '#f6c15c'))}" data-bind="ent-color" style="height:28px;padding:2px" />
           </div>
           <div class="le-field">
             <label class="le-label"><span>Scan Range (u)</span></label>
@@ -1832,6 +1851,14 @@ export function createLevelEditor({
     if (bind === 'ent-debris-id') entity.id = e.target.value;
     else if (bind === 'ent-ast-variant') entity.variant = Number(e.target.value) || 0;
     else if (bind === 'ent-static') entity.static = e.target.checked;
+    else if (bind === 'ent-beacon-kind') {
+      entity.kind = e.target.value === 'warp' ? 'warp' : 'objective';
+      if (entity.kind === 'warp' && !entity.color) entity.color = '#6ce4ff';
+      renderInspector();
+    } else if (bind === 'ent-beacon-enabled') {
+      entity.enabled = e.target.checked;
+      renderInspector();
+    }
     notifyChange('site');
   });
 
@@ -1841,7 +1868,8 @@ export function createLevelEditor({
     if (!map) return;
     const site = getActiveSite(map);
     if (!site) return;
-    const coll = SITE_ENTITY_COLLECTIONS[kind];
+    const resolvedKind = kind === 'warpBeacon' ? 'beacon' : kind;
+    const coll = SITE_ENTITY_COLLECTIONS[resolvedKind];
     if (!coll) return;
     site[coll] = site[coll] || [];
 
@@ -1856,6 +1884,8 @@ export function createLevelEditor({
       item = { name: `Relay Ring ${site[coll].length + 1}`, subtitle: 'Dead Transit Gate', pos: [x, 0, z], rot: [0, 0, 0], r: 48, static: true };
     } else if (kind === 'derelict') {
       item = { name: `Derelict Hulk ${site[coll].length + 1}`, subtitle: 'Shattered Outpost', pos: [x, 0, z], rot: [0.2, 0.4, 0], scale: 1.05 };
+    } else if (kind === 'warpBeacon') {
+      item = { id: `warp-${Date.now().toString(36)}`, name: site.name || 'Warp Beacon', subtitle: 'Warp Beacon', kind: 'warp', enabled: true, pos: [x, 12, z], color: '#6ce4ff' };
     } else if (kind === 'beacon') {
       item = { id: `beacon-${Date.now().toString(36)}`, name: 'Signal Beacon', subtitle: 'Story Objective', kind: 'objective', pos: [x, 12, z], color: '#f6c15c', maxRange: 3000 };
     } else if (kind === 'cloud') {
@@ -1874,7 +1904,7 @@ export function createLevelEditor({
       };
     }
     site[coll].push(item);
-    selection = { kind, index: site[coll].length - 1 };
+    selection = { kind: resolvedKind, index: site[coll].length - 1 };
     addMenuEl.classList.remove('is-open');
     renderInspector();
     notifyChange('site');
@@ -1907,7 +1937,7 @@ export function createLevelEditor({
       heroDebris: [],
       heroAsteroids: [],
       beacons: [
-        { id: `${id}-beacon`, name: `Beat 0${beat} Signal`, subtitle: 'Unidentified Transponder', kind: 'objective', pos: [0, 0, -180], color: '#f6c15c', maxRange: 3000 }
+        { id: `warp-${id}`, name: `Site 0${beat}`, subtitle: 'Warp Beacon', kind: 'warp', enabled: true, pos: [0, 12, 180], color: '#6ce4ff' }
       ],
       volumetricClouds: []
     };

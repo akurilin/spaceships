@@ -755,7 +755,16 @@ body {
   height: 62px;
   font-size: 11px;
   color: var(--text-muted);
-  border-color: rgba(150, 190, 255, 0.4);
+  border-color: rgba(150, 190, 255, 0.32);
+  opacity: 0.62;
+  transition: opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+}
+
+.touch-btn.warp.is-locked {
+  opacity: 1;
+  color: #b8f6ff;
+  border-color: rgba(124, 232, 255, 0.92);
+  box-shadow: 0 0 14px rgba(108, 228, 255, 0.45);
 }
 
 .touch-btn.pressed {

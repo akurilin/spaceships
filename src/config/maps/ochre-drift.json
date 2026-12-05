@@ -332,7 +332,127 @@
         }
       ],
       "heroAsteroids": [],
-      "beacons": [],
+      "beacons": [
+        {
+          "id": "warp-ochre-foundry",
+          "name": "Ochre Foundry",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 8, -48],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "cinder-crater-belt",
+      "beat": 2,
+      "name": "Cinder Crater Belt",
+      "subtitle": "Iron-Oxide Moon Orbit",
+      "role": "exploration",
+      "storyNote": "Broken ore-hauler staging corridor hanging above Cinder's rust-red limb.",
+      "nextSiteId": "saffron-ringyard",
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "ochre-moon",
+        "offsetDir": [0.62, -0.25, 0.74],
+        "altitudeKm": 1600
+      },
+      "arrival": {
+        "pos": [0, 10, 210],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1100,
+      "ambient": {
+        "asteroidDensity": 0.64,
+        "debrisDensity": 0.52
+      },
+      "gates": [
+        {
+          "name": "Cinder Freight Ring",
+          "subtitle": "Ore Transit Gate",
+          "pos": [-42, 18, -280],
+          "rot": [0.14, 0.42, -0.28],
+          "r": 48,
+          "static": true
+        }
+      ],
+      "derelicts": [],
+      "heroDebris": [
+        { "id": "fuel-silo-cluster", "pos": [84, -18, -165], "rot": [0.22, -0.45, 0.35], "scale": 20, "spin": [0.008, 0.012, 0] },
+        { "id": "armored-cargo-coffin", "pos": [-96, 26, -210], "rot": [-0.3, 0.62, 0.42], "scale": 21, "spin": [-0.01, 0.008, 0.006] },
+        { "id": "hangar-gantry-arch", "pos": [52, 44, -340], "rot": [0.18, 0.75, -0.22], "scale": 24, "spin": [0.005, -0.008, 0] }
+      ],
+      "heroAsteroids": [
+        { "variant": 0, "pos": [-132, -24, -120], "rot": [0.4, 0.9, 0.2], "scale": [48, 56, 42], "spin": [0.003, 0.004, 0.002] },
+        { "variant": 2, "pos": [138, 32, -255], "rot": [-0.3, 0.5, -0.6], "scale": [54, 44, 48], "spin": [-0.003, 0.005, 0.002] }
+      ],
+      "beacons": [
+        {
+          "id": "warp-cinder-belt",
+          "name": "Cinder Crater Belt",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 12, 210],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "saffron-ringyard",
+      "beat": 3,
+      "name": "Saffron Overlook",
+      "subtitle": "Gas Giant Foundry Spine",
+      "role": "climax",
+      "storyNote": "A severed orbital refinery drifting above Saffron IV's sunlit cloud bands.",
+      "nextSiteId": null,
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "ochre-hero",
+        "offsetDir": [-0.68, -0.16, 0.71],
+        "altitudeKm": 32000
+      },
+      "arrival": {
+        "pos": [0, 14, 240],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1400,
+      "ambient": {
+        "asteroidDensity": 0.22,
+        "debrisDensity": 0.72
+      },
+      "gates": [],
+      "derelicts": [
+        {
+          "name": "Saffron Refinery Spine",
+          "subtitle": "Abandoned Orbital Foundry",
+          "pos": [76, 18, -320],
+          "rot": [0.35, -0.52, -0.45],
+          "scale": 1.2
+        }
+      ],
+      "heroDebris": [
+        { "id": "spaceframe-truss-beam", "pos": [-92, 24, -185], "rot": [0.32, 0.45, -0.52], "scale": 26, "spin": [0.006, 0.01, 0] },
+        { "id": "radiator-wing-array", "pos": [-56, -34, -295], "rot": [-0.22, 0.85, 0.35], "scale": 25, "spin": [0.008, -0.006, 0] },
+        { "id": "plasma-reactor-core", "pos": [128, -28, -220], "rot": [0.45, -0.32, 0.62], "scale": 19, "spin": [0.012, 0.015, 0] }
+      ],
+      "heroAsteroids": [],
+      "beacons": [
+        {
+          "id": "warp-saffron-overlook",
+          "name": "Saffron Overlook",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 14, 240],
+          "color": "#6ce4ff"
+        }
+      ],
       "volumetricClouds": []
     }
   ]

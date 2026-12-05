@@ -1,5 +1,5 @@
-import { km, au, UNITS_PER_KM, UNITS_PER_AU, SPEED_OF_LIGHT_UPS } from './units.js';
-import { HYPERSPEED_WELL_RATE, HYPERSPEED_MAX_SPEED } from '../flight/hyperspeed.js';
+import { km, au, UNITS_PER_KM, UNITS_PER_AU } from './units.js';
+import { estimateBeaconWarpSeconds } from '../flight/beaconWarp.js';
 
 /**
  * Schema helpers for DRIFT maps — converts between clean, human-readable JSON map files
@@ -181,26 +181,9 @@ export function resolveMapAnchors(map) {
 }
 
 /**
- * Estimates real hyperspeed supercruise travel time (in seconds) between two world points
- * using the same gravity-well law as src/flight/hyperspeed.js.
+ * Estimates beacon autopilot warp travel time (in seconds) between two world points
+ * using the same log-scale transit law as src/flight/beaconWarp.js.
  */
-export function estimateHyperspeedSeconds(distanceUnits, startWellUnits = km(2000), endWellUnits = km(2000)) {
-  if (!Number.isFinite(distanceUnits) || distanceUnits <= 100) return 0;
-  const maxV = HYPERSPEED_MAX_SPEED || 50 * SPEED_OF_LIGHT_UPS;
-  const rate = HYPERSPEED_WELL_RATE || 1.0;
-  const halfDist = distanceUnits * 0.5;
-  const wellA = Math.max(km(200), startWellUnits);
-  const wellB = Math.max(km(200), endWellUnits);
-  const peakSpeed = Math.min(maxV, Math.max(wellA, wellB, halfDist * rate));
-
-  // Integral of dx / (rate * x) = ln(peak / well) / rate for departure & arrival legs,
-  // plus linear cruise leg if distance exceeds the max-speed saturation point.
-  const accelDist = Math.max(0, peakSpeed / rate - wellA);
-  const decelDist = Math.max(0, peakSpeed / rate - wellB);
-  const tAccel = peakSpeed > wellA * rate ? Math.log(peakSpeed / (wellA * rate)) / rate : 0;
-  const tDecel = peakSpeed > wellB * rate ? Math.log(peakSpeed / (wellB * rate)) / rate : 0;
-  const cruiseDist = Math.max(0, distanceUnits - accelDist - decelDist);
-  const tCruise = cruiseDist / Math.max(peakSpeed, 1);
-  // Add ~2.5s for charge/spool/drop
-  return Math.max(1, Math.round(tAccel + tCruise + tDecel + 2.5));
+export function estimateHyperspeedSeconds(distanceUnits) {
+  return estimateBeaconWarpSeconds(distanceUnits);
 }

@@ -117,7 +117,17 @@
       "derelicts": [],
       "heroDebris": [],
       "heroAsteroids": [],
-      "beacons": [],
+      "beacons": [
+        {
+          "id": "warp-ember-horizon",
+          "name": "Ember Horizon Rim",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 8, -48],
+          "color": "#6ce4ff"
+        }
+      ],
       "volumetricClouds": [
         {
           "technique": "cloudflight",
@@ -149,6 +159,57 @@
           "shipTint": "#6c74c8"
         }
       ]
+    },
+    {
+      "id": "ember-canyon-heart",
+      "beat": 2,
+      "name": "Sunset Cloud Canyon",
+      "subtitle": "Raymarched Cloud Crest",
+      "role": "exploration",
+      "storyNote": "An ancient relay ring floating in the backlit golden canyons at the heart of the Ember Veil.",
+      "nextSiteId": null,
+      "anchor": {
+        "type": "world",
+        "pos": [0, -120, -6800]
+      },
+      "arrival": {
+        "pos": [0, 40, 260],
+        "yaw": 0,
+        "pitch": -0.05
+      },
+      "radius": 1800,
+      "ambient": {
+        "asteroidDensity": 0.06,
+        "debrisDensity": 0.12
+      },
+      "gates": [
+        {
+          "name": "Cloudcrest Transit Ring",
+          "subtitle": "Sunset Relay Anchor",
+          "pos": [0, -10, -220],
+          "rot": [0.08, 0.24, -0.18],
+          "r": 54,
+          "static": true
+        }
+      ],
+      "derelicts": [],
+      "heroDebris": [
+        { "id": "parabolic-relay-dish", "pos": [-92, 28, -140], "rot": [0.3, 0.65, -0.2], "scale": 18, "spin": [0.01, 0.014, 0] },
+        { "id": "cruciform-vox-spire", "pos": [104, -18, -195], "rot": [0.18, -0.4, 0.52], "scale": 22, "spin": [0.008, -0.012, 0.008] }
+      ],
+      "heroAsteroids": [],
+      "beacons": [
+        {
+          "id": "warp-ember-canyon",
+          "name": "Sunset Cloud Canyon",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 40, 260],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
     }
   ]
 }

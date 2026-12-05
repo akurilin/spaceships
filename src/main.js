@@ -44,10 +44,9 @@ import {
   WARP_CAMERA_PULLBACK
 } from './flight/warpArrival.js';
 import {
-  HyperspeedDrive,
-  HYPERSPEED_CHARGE_TIME,
-  HYPERSPEED_DROP_TIME
-} from './flight/hyperspeed.js';
+  BeaconWarpDrive,
+  BEACON_WARP_CHARGE_TIME
+} from './flight/beaconWarp.js';
 import { PlanetAvoidanceAutopilot } from './flight/planetAvoidance.js';
 import { GhostCameraController } from './flight/ghostCamera.js';
 import { InputManager } from './input/inputManager.js';
@@ -57,6 +56,7 @@ import { disposeGroupResources } from './rendering/disposeGroupResources.js';
 import { createMainMenu } from './ui/mainMenu.js';
 import { createFlightHud } from './ui/flightHud.js';
 import { createObjectInspector } from './ui/objectInspector.js';
+import { createWarpBeaconHud } from './ui/warpBeaconHud.js';
 import { createPauseMenu } from './ui/pauseMenu.js';
 import { createLevelEditor } from './editor/levelEditor.js';
 import { resolveMapAnchors, resolveSiteWorldAnchor } from './config/mapSchema.js';
@@ -263,7 +263,7 @@ function rebaseWorldOrigin(force = false) {
   flight.position.set(0, 0, 0);
   cameraRig.shiftFrame(_rebaseShift);
   for (const item of activeTrails) item.trail.shift(_rebaseShift);
-  hyperspeed.shiftFrame(_rebaseShift);
+  beaconWarp.shiftFrame(_rebaseShift);
   warpArrival.originPos.add(_rebaseShift);
   environment.rebase(_rebaseShift);
 }
@@ -386,13 +386,13 @@ const virtualJoystick = new VirtualJoystickController();
 const cameraRig = new CameraRig(camera);
 const warpArrival = new WarpArrivalEffect(scene, { duration: settings.warpDuration });
 const sound = new SoundEngine({ enabled: settings.audio });
-const hyperspeed = new HyperspeedDrive(scene);
+const beaconWarp = new BeaconWarpDrive(scene);
 const planetAvoidance = new PlanetAvoidanceAutopilot();
 let lastPlanetImpact = false;
 
-/** Drop out of hyperspeed & clear avoidance autopilot instantly (map/ship change, leaving flight). */
+/** Drop out of beacon warp & clear avoidance autopilot instantly (map/ship change, leaving flight). */
 function resetHyperspeed() {
-  hyperspeed.reset();
+  beaconWarp.reset();
   planetAvoidance.reset();
   lastPlanetImpact = false;
   sound.stopHyperspeed();
@@ -401,19 +401,10 @@ function resetHyperspeed() {
 const _tmpWorldPos = new THREE.Vector3();
 const _tmpAftDir = new THREE.Vector3();
 const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: false, crispBrake: false };
-const _cruiseInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: false, crispBrake: false };
 const _aimInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: true, crispBrake: false };
 const _vjoyInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: true, crispBrake: true };
 const _avoidInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: false, crispBrake: false };
-// Steering authority while warping, so the ship commits to the heading you lined up instead
-// of allowing last-second sideways swings:
-//   regular flight 100% → mini-warp 50% (eases in with hyperState.level, e.g. lapping a planet)
-//                       → interplanetary cruise 25% (eases in with hyperState.cruise)
-const MINI_WARP_STEER_SCALE = 0.5;
-const INTERPLANETARY_STEER_SCALE = 0.25;
-// Max lead angle (rad) between aim cursor and ship nose while warping
-const MINI_WARP_MAX_AIM_LEAD = 0.72; // ~41°
-const INTERPLANETARY_MAX_AIM_LEAD = 0.44; // ~25°
+const _idleAvoidState = Object.freeze({ active: false, strength: 0, steerX: 0, steerY: 0, bodyName: '' });
 
 function resetMouseSteering() {
   mouseAim.syncTo(flight.bodyQuaternion);
@@ -425,7 +416,7 @@ function resetMouseSteering() {
 function armWarpArrival() {
   resetHyperspeed();
   resetMouseSteering();
-  hyperspeed.setAccent(currentSector.accent, activeShip?.config?.trailColor);
+  beaconWarp.setAccent(currentSector.accent, activeShip?.config?.trailColor);
   const active = warpArrival.trigger(flight, currentSector.accent, activeShip?.config?.trailColor, {
     duration: settings.warpDuration
   });
@@ -466,8 +457,50 @@ const flightAimTetherEl = document.getElementById('flight-aim-tether');
 const captureHintEl = document.getElementById('capture-hint');
 const hudToastEl = document.getElementById('hud-toast');
 const touchControlsEl = document.getElementById('touch-controls');
+const touchWarpBtn = document.getElementById('touch-warp');
 
 const flightHud = createFlightHud({ root: flightHUD });
+
+const warpBeaconHud = createWarpBeaconHud({
+  root: flightHUD,
+  isMobile,
+  onSelectBeacon: (beacon) => triggerBeaconWarp(beacon, { fromKey: false })
+});
+
+function triggerBeaconWarp(explicitBeacon = null, { fromKey = false } = {}) {
+  if (appMode !== 'flight' || !environment || warpArrival.active || isMenuPaused()) return false;
+  if (beaconWarp.isBusy()) return false;
+
+  const target = explicitBeacon || warpBeaconHud.getHoveredBeacon();
+  if (!target) {
+    if (fromKey) showToast('AIM AT A WARP BEACON · PRESS F');
+    return false;
+  }
+
+  const res = beaconWarp.engage(target, {
+    flight,
+    bodies: environment.celestials,
+    cameraPos: camera.position
+  });
+  if (!res.ok) {
+    if (res.reason === 'obstructed') showToast('WARP BLOCKED // LINE OF SIGHT OBSTRUCTED');
+    else if (res.reason === 'too-close') showToast('ALREADY AT BEACON');
+    return false;
+  }
+
+  if (settings.audio) sound.init();
+  cameraRig.setFreeLookActive(false);
+  resetMouseSteering();
+  showToast(`WARP LOCK // ${(target.spec?.name || target.id).toUpperCase()}`);
+  return true;
+}
+
+function warpToBeaconById(beaconId) {
+  if (!environment || appMode !== 'flight') return false;
+  const target = environment.getWarpBeacons().find((b) => b.id === beaconId || b.siteId === beaconId);
+  if (!target) return false;
+  return triggerBeaconWarp(target, { fromKey: false });
+}
 
 const objectInspector = createObjectInspector({
   root: flightHUD,
@@ -583,6 +616,7 @@ function releaseFlightPointerLock() {
 
 const pauseMenu = createPauseMenu({
   onResume: () => {
+    syncHudVisibility();
     if (!isMobile && appMode === 'flight') inputManager.requestMouseCapture();
   },
   onNextSector: () => {
@@ -631,6 +665,7 @@ function openPauseMenu() {
   releaseFlightPointerLock();
   syncPauseMenuState();
   pauseMenu.open();
+  syncHudVisibility();
 }
 
 // Exiting pointer lock via Escape during desktop flight opens the minimalist Pause Menu
@@ -653,6 +688,7 @@ document.addEventListener('pointerlockchange', () => {
   if (appMode === 'flight' && !isMobile && !modalOpen && document.hasFocus() && !pauseMenu.isOpen()) {
     syncPauseMenuState();
     pauseMenu.open();
+    syncHudVisibility();
   }
 });
 
@@ -1169,10 +1205,12 @@ function openDeveloperModal() {
   if (document.pointerLockElement === canvas) document.exitPointerLock?.();
   renderDeveloperModalCards();
   developerModal.classList.remove('hidden');
+  syncHudVisibility();
 }
 
 function closeDeveloperModal() {
   developerModal?.classList.add('hidden');
+  syncHudVisibility();
 }
 
 function updateHangarSelectionUI() {
@@ -1195,7 +1233,16 @@ const inputManager = new InputManager({
   onHangarDrag: (dx) => {
     cameraRig.addHangarOrbit(dx);
   },
-  onAllStop: () => flight.cutThrottle(),
+  onAllStop: () => {
+    if (beaconWarp.cancel()) {
+      showToast('WARP CANCELLED');
+      return;
+    }
+    flight.cutThrottle();
+  },
+  onWarpTrigger: () => {
+    triggerBeaconWarp(null, { fromKey: true });
+  },
   onWheelZoom: (deltaY) => {
     cameraRig.addZoom(deltaY);
   },
@@ -1240,7 +1287,13 @@ function syncHudVisibility() {
   hangarUI.classList.toggle('hidden', appMode !== 'menu');
   flightHUD.classList.toggle('hidden', !showHud || appMode !== 'flight');
   shipViewHUD.classList.toggle('hidden', !showHud || appMode !== 'shipview');
+  const modalOpen =
+    pauseMenu.isOpen() ||
+    levelEditor.isOpen() ||
+    !settingsModal.classList.contains('hidden') ||
+    !developerModal.classList.contains('hidden');
   objectInspector.setEnabled(showHud && appMode === 'flight' && !levelEditor.isOpen());
+  warpBeaconHud.setEnabled(showHud && appMode === 'flight' && !modalOpen);
   perf.setVisible(settings.perf && showHud, false);
   if (!showHud) {
     hudToastEl.classList.remove('visible');
@@ -1356,10 +1409,12 @@ function openSettingsModal() {
   if (document.pointerLockElement === canvas) document.exitPointerLock?.();
   updateSettingsUrlPreview();
   settingsModal.classList.remove('hidden');
+  syncHudVisibility();
 }
 
 function closeSettingsModal() {
   settingsModal.classList.add('hidden');
+  syncHudVisibility();
 }
 
 // Bind Settings Modal inputs
@@ -1966,6 +2021,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (pauseMenu.isOpen()) {
       pauseMenu.close();
+      syncHudVisibility();
       return;
     }
     if (appMode === 'flight' && !e.repeat) {
@@ -2110,6 +2166,8 @@ const runtimeApi = {
   openLevelEditor: (siteId = null) => openLevelEditor(siteId),
   closeLevelEditor: () => levelEditor.close(),
   teleportToSite: (siteId) => teleportToSite(siteId, { announce: false }),
+  warpToBeacon: (beaconId) => warpToBeaconById(beaconId),
+  setBeaconEnabled: (beaconId, enabled) => environment?.setBeaconEnabled?.(beaconId, enabled) ?? false,
   selectMap: (mapIdOrIdx) => selectSector(resolveMapIndex(mapIdOrIdx), false, { syncUrl: true }),
   selectShip: (shipId) => {
     selectShip(shipId, { syncUrl: true });
@@ -2144,9 +2202,10 @@ if (import.meta.env.DEV) {
     cameraRig,
     inputManager,
     warpArrival,
-    hyperspeed,
+    beaconWarp,
     planetAvoidance,
     flightHud,
+    warpBeaconHud,
     objectInspector,
     perf,
     getShip: () => activeShip,
@@ -2233,13 +2292,11 @@ function animate() {
     const freeLookDelta = inputManager.consumeFreeLookDelta();
     const warpState = warpArrival.update(dt, flight, activeShip?.group);
 
-    // Hyperspeed pushes the ship directly; camera & contrails ride along in the same moving frame
-    const hyperState = hyperspeed.update(dt, {
-      held: rawInput.hyperspeed,
-      throttleInput: rawInput.throttle,
-      blocked: warpState.active,
+    // Beacon autopilot warp: moves ship directly during WARPING; camera & contrails ride along
+    const hyperState = beaconWarp.update(dt, {
       flight,
-      bodies: environment.celestials
+      bodies: environment.celestials,
+      blocked: warpState.active
     });
     if (hyperState.extraSpeed > 0) {
       cameraRig.shiftFrame(hyperState.delta);
@@ -2250,26 +2307,36 @@ function animate() {
       1 - THREE.MathUtils.smoothstep(hyperState.extraSpeed, FIELD_FADE_START_SPEED, FIELD_FADE_END_SPEED)
     );
     const hyperEvents = hyperState.events;
-    if (hyperEvents.chargeStarted) sound.startHyperspeedCharge(HYPERSPEED_CHARGE_TIME);
+    if (hyperEvents.chargeStarted) sound.startHyperspeedCharge(BEACON_WARP_CHARGE_TIME);
     if (hyperEvents.chargeCancelled) sound.cancelHyperspeedCharge();
     if (hyperEvents.engaged) sound.playHyperspeedEngage();
-    if (hyperEvents.released) sound.playHyperspeedRelease(HYPERSPEED_DROP_TIME);
-    // Drone pitches up & swells further during interplanetary cruise
+    if (hyperEvents.decelerating) sound.playHyperspeedRelease(Math.max(0.5, hyperState.etaSeconds));
+    if (hyperEvents.obstructed) showToast('WARP ABORTED // LINE OF SIGHT BLOCKED');
+    if (hyperEvents.arrived) {
+      resetMouseSteering();
+      showToast(`ARRIVED // ${(hyperState.targetName || 'BEACON').toUpperCase()}`);
+    }
+    // Drone pitches up & swells further during interplanetary warp
     sound.updateHyperspeed(hyperState.level + hyperState.cruise * INTERPLANETARY_DRONE_BOOST);
 
-    const warpSteerScale = THREE.MathUtils.lerp(1, MINI_WARP_STEER_SCALE, hyperState.level);
-    const steerScale = THREE.MathUtils.lerp(warpSteerScale, INTERPLANETARY_STEER_SCALE, hyperState.cruise);
+    const autopilotBusy = Boolean(hyperState.autopilotInput) || hyperState.warping;
 
     // Modular desktop mouse steering (switchable in Settings):
     //   - 'vjoy'     (Model 2, default): Tethered Virtual Joystick with fixed deadzone ring & crisp braking
     //   - 'mouseAim' (Model 1):          World-Space Aim with aim-led spherical camera & PD flight computer
-    // Arrow keys / touch controls take over seamlessly in either mode.
-    const mouseControlled = rawInput.pointerLocked && !rawInput.hasDirectSteer;
+    // Arrow keys / touch controls take over seamlessly in either mode; beacon autopilot overrides while active.
+    const mouseControlled = !autopilotBusy && rawInput.pointerLocked && !rawInput.hasDirectSteer;
     const useMouseAim = mouseControlled && settings.steeringMode === 'mouseAim';
     const useVJoy = mouseControlled && settings.steeringMode !== 'mouseAim';
     let flightInput = rawInput;
 
-    if (useMouseAim) {
+    if (hyperState.autopilotInput) {
+      mouseAim.active = false;
+      mouseAim.syncTo(flight.bodyQuaternion);
+      virtualJoystick.active = false;
+      virtualJoystick.reset();
+      flightInput = hyperState.autopilotInput;
+    } else if (useMouseAim) {
       virtualJoystick.active = false;
       virtualJoystick.reset();
       if (!mouseAim.active) {
@@ -2279,27 +2346,16 @@ function animate() {
 
       if (warpState.active) {
         mouseAim.syncTo(flight.bodyQuaternion);
-      } else {
-        if (!rawInput.freeLook && (mouseDelta.dx !== 0 || mouseDelta.dy !== 0)) {
-          mouseAim.applyMouseDelta(mouseDelta.dx, mouseDelta.dy, {
-            invertY: settings.invertY,
-            sensitivity: settings.sensitivity,
-            scale: steerScale
-          });
-        }
-        // Keep the aim cone forward inside the tunnel during mini-warp / interplanetary cruise
-        if (hyperState.level > 0.02) {
-          const maxLead = THREE.MathUtils.lerp(
-            THREE.MathUtils.lerp(Math.PI, MINI_WARP_MAX_AIM_LEAD, hyperState.level),
-            INTERPLANETARY_MAX_AIM_LEAD,
-            hyperState.cruise
-          );
-          mouseAim.clampAngleFrom(flight.bodyQuaternion, maxLead);
-        }
+      } else if (!rawInput.freeLook && (mouseDelta.dx !== 0 || mouseDelta.dy !== 0)) {
+        mouseAim.applyMouseDelta(mouseDelta.dx, mouseDelta.dy, {
+          invertY: settings.invertY,
+          sensitivity: settings.sensitivity,
+          scale: 1.0
+        });
       }
 
       const aimCtrl = mouseAim.computeControl(flight, {
-        steerScale: warpState.active ? warpState.inputScale : steerScale,
+        steerScale: warpState.active ? warpState.inputScale : 1.0,
         manualRoll: rawInput.roll
       });
 
@@ -2332,7 +2388,7 @@ function animate() {
       }
 
       const vjoyCtrl = virtualJoystick.computeControl({ invertY: settings.invertY });
-      const activeScale = warpState.active ? warpState.inputScale : steerScale;
+      const activeScale = warpState.active ? warpState.inputScale : 1.0;
       _vjoyInput.steerX = vjoyCtrl.steerX * activeScale;
       _vjoyInput.steerY = vjoyCtrl.steerY * activeScale;
       _vjoyInput.throttle = warpState.active ? rawInput.throttle * warpState.inputScale : rawInput.throttle;
@@ -2353,50 +2409,50 @@ function animate() {
         _warpInput.strafe = rawInput.strafe * warpState.inputScale;
         _warpInput.roll = rawInput.roll * warpState.inputScale;
         flightInput = _warpInput;
-      } else if (steerScale < 1) {
-        _cruiseInput.steerX = flightInput.steerX * steerScale;
-        _cruiseInput.steerY = flightInput.steerY * steerScale;
-        _cruiseInput.throttle = flightInput.throttle;
-        _cruiseInput.strafe = flightInput.strafe;
-        _cruiseInput.roll = flightInput.roll;
-        flightInput = _cruiseInput;
       }
     }
 
     environment.update(dt, flight.position);
 
-    // Planetary collision avoidance autopilot: smoothly pulls the ship away from a planet's
-    // atmospheric floor before impact and drives the pulsating red HUD warning
-    const avoidState = planetAvoidance.update(dt, {
-      flight,
-      bodies: environment.celestials,
-      extraSpeed: hyperState.extraSpeed,
-      blocked: warpState.active,
-      planetImpact: lastPlanetImpact
-    });
-    if (avoidState.active && avoidState.strength > 0) {
-      const k = avoidState.strength;
-      _avoidInput.steerX = THREE.MathUtils.lerp(flightInput.steerX, avoidState.steerX, k);
-      _avoidInput.steerY = THREE.MathUtils.lerp(flightInput.steerY, avoidState.steerY, k);
-      _avoidInput.throttle = flightInput.throttle;
-      _avoidInput.strafe = flightInput.strafe * (1 - k);
-      _avoidInput.roll = flightInput.roll * (1 - k * 0.65);
-      _avoidInput.directRate = false;
-      _avoidInput.crispBrake = false;
-      flightInput = _avoidInput;
-    }
+    let avoidState = _idleAvoidState;
+    if (hyperState.warping) {
+      // Autopilot owns exact trajectory during warp transit — skip local drift & collision avoidance
+      planetAvoidance.reset();
+      lastPlanetImpact = false;
+    } else {
+      // Planetary collision avoidance autopilot: smoothly pulls the ship away from a planet's
+      // atmospheric floor before impact and drives the pulsating red HUD warning
+      avoidState = planetAvoidance.update(dt, {
+        flight,
+        bodies: environment.celestials,
+        extraSpeed: hyperState.extraSpeed,
+        blocked: warpState.active,
+        planetImpact: lastPlanetImpact
+      });
+      if (avoidState.active && avoidState.strength > 0) {
+        const k = avoidState.strength;
+        _avoidInput.steerX = THREE.MathUtils.lerp(flightInput.steerX, avoidState.steerX, k);
+        _avoidInput.steerY = THREE.MathUtils.lerp(flightInput.steerY, avoidState.steerY, k);
+        _avoidInput.throttle = flightInput.throttle;
+        _avoidInput.strafe = flightInput.strafe * (1 - k);
+        _avoidInput.roll = flightInput.roll * (1 - k * 0.65);
+        _avoidInput.directRate = false;
+        _avoidInput.crispBrake = false;
+        flightInput = _avoidInput;
+      }
 
-    const activeCollider = activeShip.getActiveCollider();
-    const collisionResolver =
-      activeCollider && !warpState.skipCollision
-        ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
-        : null;
-    const impact = flight.update(dt, flightInput, collisionResolver);
-    lastPlanetImpact = Boolean(impact && impact.kind === 'planet');
-    if (impact) {
-      activeShip.triggerShieldImpact(impact.point, flight.position, flight.quaternion, impact.intensity);
-      cameraRig.triggerImpact(impact.intensity, impact.normal);
-      sound.playShieldImpact(impact.intensity);
+      const activeCollider = activeShip.getActiveCollider();
+      const collisionResolver =
+        activeCollider && !warpState.skipCollision
+          ? (pos, quat, outContact) => environment.resolveShipCollision(activeCollider, pos, quat, outContact)
+          : null;
+      const impact = flight.update(dt, flightInput, collisionResolver);
+      lastPlanetImpact = Boolean(impact && impact.kind === 'planet');
+      if (impact) {
+        activeShip.triggerShieldImpact(impact.point, flight.position, flight.quaternion, impact.intensity);
+        cameraRig.triggerImpact(impact.intensity, impact.normal);
+        sound.playShieldImpact(impact.intensity);
+      }
     }
 
     if (useMouseAim && !warpState.active) {
@@ -2427,23 +2483,26 @@ function animate() {
     // Sync camera world matrix before projecting 3D HUD markers so overlays have zero frame lag
     camera.updateMatrixWorld();
 
-    // Update Flight HUD telemetry, 3D radar, Object Inspector overlay & active steering HUD
+    // Update Flight HUD telemetry, 3D radar, Warp Beacon HUD, Object Inspector & active steering HUD
     const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost, hyperState.throttleBoost);
     // Plumes stay restrained at cruise and flare toward full throttle / warp (audio uses the raw lever)
     const plumeLevel = enginePlumeLevel(visualThrottle);
-    flightHud.update({ flight, warpState, hyperState, hyperspeed, avoidState, environment, sector: currentSector });
-    objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
 
     const rScale = 1.0 + Math.max(flight.boostFactor, warpState.active || hyperState.active ? 1 : 0) * 0.16;
-    const hideReticles = rawInput.freeLook;
+    const hideReticles = rawInput.freeLook || autopilotBusy;
 
     captureHintEl.classList.toggle(
       'visible',
       !isMobile && !rawInput.pointerLocked && !pauseMenu.isOpen() && !levelEditor.isOpen()
     );
 
+    // Determine screen-space hover point for warp beacon targeting across all control modes
+    let beaconPointerPos = null;
     if (useVJoy) {
       const vhud = virtualJoystick.projectHud(window.innerWidth, window.innerHeight);
+      beaconPointerPos = rawInput.freeLook
+        ? { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 }
+        : { x: vhud.cursorX, y: vhud.cursorY };
 
       // Fixed center deadzone ring (lights up cleanly when cursor rests inside neutral zone)
       flightVjoyCenterEl.classList.toggle('free-look', hideReticles);
@@ -2479,6 +2538,9 @@ function animate() {
       }
     } else if (useMouseAim) {
       const hudProj = mouseAim.projectHud(camera, flight, window.innerWidth, window.innerHeight);
+      beaconPointerPos = rawInput.freeLook
+        ? { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 }
+        : { x: hudProj.aimX, y: hudProj.aimY };
 
       // Hide Model 2 deadzone ring in World-Space Aim mode
       flightVjoyCenterEl.classList.add('free-look');
@@ -2519,6 +2581,10 @@ function animate() {
       // Unlocked desktop, keyboard-arrow override, or mobile touch steering
       const cx = window.innerWidth * 0.5 + flight.smoothSteerX * 26;
       const cy = window.innerHeight * 0.46 - flight.smoothSteerY * 22;
+      const unlockedMouse = !isMobile && !rawInput.pointerLocked ? inputManager.getPointerPos() : null;
+      beaconPointerPos = rawInput.freeLook
+        ? { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 }
+        : unlockedMouse || { x: cx, y: cy };
       flightVjoyCenterEl.classList.add('free-look');
       flightBoresightEl.classList.add('free-look');
       flightAimTetherEl.style.opacity = '0';
@@ -2526,6 +2592,28 @@ function animate() {
       flightReticleEl.classList.remove('is-neutral');
       flightReticleEl.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) scale(${rScale.toFixed(3)})`;
     }
+
+    const beaconHudState = warpBeaconHud.update({
+      camera,
+      environment,
+      shipPosition: flight.position,
+      warpState: hyperState,
+      pointerPos: beaconPointerPos,
+      pointerLocked: rawInput.pointerLocked,
+      warpBlocked: warpState.active
+    });
+    touchWarpBtn?.classList.toggle('is-locked', Boolean(beaconHudState.hoveredBeacon));
+
+    flightHud.update({
+      flight,
+      warpState,
+      hyperState,
+      avoidState,
+      hoveredBeaconId: beaconHudState.hoveredBeacon?.id || null,
+      environment,
+      sector: currentSector
+    });
+    objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
 
     // Sync ship transform, engine plumes, and ribbon contrails
     activeShip.group.position.copy(flight.position);

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import './flightHud.css';
 import { THROTTLE_CRUISE } from '../flight/flightController.js';
-import { HYPERSPEED_PHASE } from '../flight/hyperspeed.js';
-import { METERS_PER_UNIT, formatSpeed } from '../config/units.js';
+import { BEACON_WARP_PHASE } from '../flight/beaconWarp.js';
+import { METERS_PER_UNIT, formatSpeed, formatDistance } from '../config/units.js';
 
 const SPEED_DISPLAY_SCALE = METERS_PER_UNIT;
 const SEGMENT_COUNT = 10;
@@ -177,10 +177,10 @@ export function createFlightHud({ root } = {}) {
   }
 
   /**
-   * Projects world-space landmarks (planets, moons, primary star, megastructures)
+   * Projects world-space landmarks (planets, moons, primary star, megastructures, warp beacons)
    * into the ship's local frame for the bottom-center circular radar.
    */
-  function updateRadar(flight, environment, sector) {
+  function updateRadar(flight, environment, sector, activeBeaconId = null) {
     if (!environment || !sector) return;
 
     _invQuat.copy(flight.bodyQuaternion).invert();
@@ -254,19 +254,33 @@ export function createFlightHud({ root } = {}) {
       }
     }
 
+    // 4. Enabled Warp Navigation Beacons (cyan diamond blips)
+    const warpBeacons = environment.getWarpBeacons ? environment.getWarpBeacons() : [];
+    for (let i = 0; i < warpBeacons.length; i++) {
+      const b = warpBeacons[i];
+      const pt = toRadarXY(b.group.position, false);
+      if (!pt) continue;
+      const isActive = activeBeaconId && b.id === activeBeaconId;
+      const s = isActive ? 3.8 : 2.9;
+      const cls = isActive ? 'fhud-blip-warp is-active' : 'fhud-blip-warp';
+      const x = pt.x.toFixed(1);
+      const y = pt.y.toFixed(1);
+      parts.push(
+        `<polygon class="${cls}" points="${x},${(pt.y - s).toFixed(1)} ${(pt.x + s).toFixed(1)},${y} ${x},${(pt.y + s).toFixed(1)} ${(pt.x - s).toFixed(1)},${y}" />`
+      );
+    }
+
     radarBlipsEl.innerHTML = parts.join('');
   }
 
-  function update({ flight, warpState, hyperState, hyperspeed, avoidState, environment, sector }) {
+  function update({ flight, warpState, hyperState, avoidState, hoveredBeaconId = null, environment, sector }) {
     if (!flight) return;
 
     const avoidActive = Boolean(avoidState?.active);
-    const orbitalBraking =
-      !avoidActive &&
-      hyperState?.phase === HYPERSPEED_PHASE.ENGAGED &&
-      Boolean(hyperState?.governed);
+    const hPhase = hyperState?.phase || BEACON_WARP_PHASE.IDLE;
+    const beaconWarpBanner = !avoidActive && hPhase !== BEACON_WARP_PHASE.IDLE;
 
-    const alertActive = avoidActive || orbitalBraking;
+    const alertActive = avoidActive || beaconWarpBanner;
     const alertTone = avoidActive ? 'danger' : 'orbital';
 
     if (alertActive !== lastAlertActive) {
@@ -288,11 +302,20 @@ export function createFlightHud({ root } = {}) {
           ? `AUTOPILOT OVERRIDE · REDIRECTING AWAY FROM ${bodyLabel}`
           : 'AUTOPILOT OVERRIDE · REDIRECTING COURSE';
       } else {
-        const bodyLabel = hyperState?.governedBodyName ? hyperState.governedBodyName.toUpperCase() : '';
-        titleText = 'ORBITAL GRAVITY WELL · DECELERATING';
-        subText = bodyLabel
-          ? `WARP GOVERNOR ACTIVE · ENTERING ${bodyLabel} ORBIT`
-          : 'WARP GOVERNOR ACTIVE · ENTERING PLANETARY ORBIT';
+        const targetLabel = (hyperState?.targetName || 'WARP BEACON').toUpperCase();
+        if (hPhase === BEACON_WARP_PHASE.ALIGNING) {
+          titleText = `AUTOPILOT ALIGNING · ${targetLabel}`;
+          subText = 'ORIENTING ON BEACON VECTOR · PRESS X TO CANCEL';
+        } else if (hPhase === BEACON_WARP_PHASE.CHARGING) {
+          const pct = Math.round((hyperState?.charge || 0) * 100);
+          titleText = `WARP DRIVE SPOOLING · ${targetLabel}`;
+          subText = `JUMP LOCK ${pct}% · PRESS X TO CANCEL`;
+        } else {
+          const remDist = formatDistance(hyperState?.remainingDistance || 0);
+          const eta = Math.max(0.1, hyperState?.etaSeconds || 0).toFixed(1);
+          titleText = `AUTOPILOT WARP · ${targetLabel}`;
+          subText = `REMAINING ${remDist} · ETA ${eta}S`;
+        }
       }
       if (titleText !== lastAlertTitle) {
         avoidanceTitleEl.textContent = titleText;
@@ -313,10 +336,8 @@ export function createFlightHud({ root } = {}) {
     const actualNorm = clamp01(flight.speed / cfgBoost);
     const targetNorm = clamp01(targetSpeed / cfgBoost);
 
-    const hPhase = hyperState?.phase || HYPERSPEED_PHASE.IDLE;
     const hCharge = hyperState?.charge || 0;
     const hLevel = hyperState?.level || 0;
-    const hSpool = hyperspeed?.spool || 0;
 
     let stateKey = 'cruise';
     let statusText = '';
@@ -331,34 +352,25 @@ export function createFlightHud({ root } = {}) {
       pctText = formatMultiplier(totalSpeed / cfgBoost);
       segmentFraction = rem;
       ladderNorm = 1;
-    } else if (hPhase === HYPERSPEED_PHASE.CHARGING) {
+    } else if (hPhase === BEACON_WARP_PHASE.ALIGNING) {
+      stateKey = 'charging';
+      statusText = 'ALIGNING TO BEACON';
+      pctText = 'LOCK';
+      segmentFraction = 0.25;
+    } else if (hPhase === BEACON_WARP_PHASE.CHARGING) {
       const chargePct = Math.round(hCharge * 100);
       stateKey = 'charging';
-      statusText = chargePct >= 82 ? 'MINI-WARP IMMINENT' : 'MINI-WARP CHARGING';
+      statusText = chargePct >= 82 ? 'JUMP IMMINENT' : 'SPOOLING WARP';
       pctText = `${chargePct}%`;
       segmentFraction = hCharge;
-    } else if (hPhase === HYPERSPEED_PHASE.ENGAGED) {
-      const mult = totalSpeed / cfgBoost;
-      const governed = Boolean(hyperState?.governed);
-      const interplanetary = (hyperState?.cruise || 0) > INTERPLANETARY_HUD_THRESHOLD;
-      stateKey = governed ? 'governor' : interplanetary ? 'hyperwarp' : 'warp';
-      statusText = governed
-        ? 'APPROACH GOVERNOR'
-        : interplanetary
-          ? 'INTERPLANETARY CRUISE'
-          : hSpool < 0.92
-            ? 'ENGAGING MINI-WARP'
-            : 'MINI-WARP ACTIVE';
-      pctText = formatMultiplier(mult);
-      segmentFraction = hLevel;
-      ladderNorm = 1;
-    } else if (hPhase === HYPERSPEED_PHASE.RELEASING) {
+    } else if (hPhase === BEACON_WARP_PHASE.WARPING) {
       const mult = Math.max(1, totalSpeed / cfgBoost);
-      stateKey = 'warp';
-      statusText = 'EXITING MINI-WARP';
-      pctText = mult > 1.08 ? formatMultiplier(mult) : `${Math.round(actualNorm * 100)}%`;
-      segmentFraction = hLevel > 0.04 ? hLevel : actualNorm;
-      ladderNorm = clamp01(totalSpeed / cfgBoost);
+      const interplanetary = (hyperState?.cruise || 0) > INTERPLANETARY_HUD_THRESHOLD;
+      stateKey = interplanetary ? 'hyperwarp' : 'warp';
+      statusText = interplanetary ? 'INTERPLANETARY WARP' : 'BEACON WARP ACTIVE';
+      pctText = formatMultiplier(mult);
+      segmentFraction = Math.max(hLevel, 1 - (hyperState?.progress || 0));
+      ladderNorm = 1;
     } else {
       const speedDelta = targetSpeed - flight.speed;
       if (hCharge > 0.02) {
@@ -420,7 +432,7 @@ export function createFlightHud({ root } = {}) {
     ladderTargetEl.style.bottom = `${(targetNorm * 100).toFixed(2)}%`;
 
     updateSegments(segmentFraction);
-    updateRadar(flight, environment, sector);
+    updateRadar(flight, environment, sector, hyperState?.targetId || hoveredBeaconId);
   }
 
   function dispose() {

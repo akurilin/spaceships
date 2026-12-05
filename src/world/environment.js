@@ -961,28 +961,49 @@ export class SpaceEnvironment {
 
   _createBeaconMesh(spec, idx) {
     const group = new THREE.Group();
-    group.name = `beacon_${spec.id || idx}`;
-    const accentHex = spec.color || '#f6c15c';
+    const isWarp = spec.kind === 'warp';
+    group.name = `${isWarp ? 'warp_beacon' : 'beacon'}_${spec.id || idx}`;
+    const accentHex = spec.color || (isWarp ? '#6ce4ff' : '#f6c15c');
     const accent = new THREE.Color(accentHex);
 
-    // Armored inner octahedron core (reads like a salvaged flight recorder / transponder pod)
-    const coreGeo = new THREE.OctahedronGeometry(2.6, 0);
+    // Armored inner core (tall navigation spire for warp buoys; octahedron transponder for story beacons)
+    const coreGeo = new THREE.OctahedronGeometry(isWarp ? 2.4 : 2.6, 0);
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x26343d,
+      color: isWarp ? 0x1c313f : 0x26343d,
       emissive: accent,
-      emissiveIntensity: 1.4,
-      roughness: 0.35,
-      metalness: 0.85
+      emissiveIntensity: isWarp ? 1.75 : 1.4,
+      roughness: 0.3,
+      metalness: 0.88
     });
     const core = new THREE.Mesh(coreGeo, coreMat);
+    if (isWarp) core.scale.set(0.85, 2.3, 0.85);
     group.add(core);
 
+    if (isWarp) {
+      // Engineered upper & lower stabilization pylons so warp buoys read distinctly from story beacons
+      const pylonGeo = new THREE.CylinderGeometry(0.18, 0.55, 4.6, 6);
+      const pylonMat = new THREE.MeshStandardMaterial({
+        color: 0x6c8594,
+        emissive: accent,
+        emissiveIntensity: 0.45,
+        roughness: 0.35,
+        metalness: 0.92
+      });
+      const topPylon = new THREE.Mesh(pylonGeo, pylonMat);
+      topPylon.position.y = 7.4;
+      group.add(topPylon);
+      const botPylon = new THREE.Mesh(pylonGeo, pylonMat);
+      botPylon.position.y = -7.4;
+      botPylon.rotation.x = Math.PI;
+      group.add(botPylon);
+    }
+
     // Outer gimbal frame ring
-    const ringGeo = new THREE.TorusGeometry(5.2, 0.28, 8, 28);
+    const ringGeo = new THREE.TorusGeometry(isWarp ? 5.8 : 5.2, isWarp ? 0.26 : 0.28, 8, 32);
     const ringMat = new THREE.MeshStandardMaterial({
       color: 0x768894,
       emissive: accent,
-      emissiveIntensity: 0.65,
+      emissiveIntensity: isWarp ? 0.85 : 0.65,
       roughness: 0.4,
       metalness: 0.9
     });
@@ -991,11 +1012,11 @@ export class SpaceEnvironment {
     group.add(ring);
 
     // Second counter-tilted thin halo ring
-    const haloGeo = new THREE.TorusGeometry(7.8, 0.16, 6, 32);
+    const haloGeo = new THREE.TorusGeometry(isWarp ? 9.4 : 7.8, 0.16, 6, 36);
     const haloMat = new THREE.MeshBasicMaterial({
       color: accent,
       transparent: true,
-      opacity: 0.55,
+      opacity: isWarp ? 0.68 : 0.55,
       depthWrite: false
     });
     const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -1007,15 +1028,15 @@ export class SpaceEnvironment {
       map: this.dustTex,
       color: accent,
       transparent: true,
-      opacity: 0.85,
+      opacity: isWarp ? 0.92 : 0.85,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     });
     const sprite = new THREE.Sprite(spriteMat);
-    sprite.scale.set(22, 22, 1);
+    sprite.scale.set(isWarp ? 28 : 22, isWarp ? 28 : 22, 1);
     group.add(sprite);
 
-    return { group, core, ring, halo, sprite, pulsePhase: idx * 1.7 };
+    return { group, core, ring, halo, sprite, pulsePhase: idx * 1.7, isWarp };
   }
 
   applySector(sector) {
@@ -1395,14 +1416,18 @@ export class SpaceEnvironment {
       });
     }
 
-    // 3D Diegetic Objective / Story Beacons
+    // 3D Diegetic Objective / Story & Warp Navigation Beacons
     allBeacons.forEach((spec, idx) => {
       const built = this._createBeaconMesh(spec, idx);
+      const enabled = spec.enabled !== false;
       built.group.position.set(...spec.pos);
+      built.group.visible = enabled;
       this.beaconGroup.add(built.group);
       this.beacons.push({
         id: spec.id || `beacon-${idx}`,
         siteId: spec.siteId || null,
+        kind: spec.kind || 'objective',
+        enabled,
         spec,
         ...built
       });
@@ -1534,6 +1559,25 @@ export class SpaceEnvironment {
 
   applyMap(map) {
     this.applySector(map);
+  }
+
+  /** Enables or disables a beacon by id (for story progression / testing). */
+  setBeaconEnabled(beaconId, enabled) {
+    const next = Boolean(enabled);
+    for (const b of this.beacons) {
+      if (b.id === beaconId) {
+        b.enabled = next;
+        b.spec.enabled = next;
+        b.group.visible = next;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns all currently enabled warp navigation beacons in this sector. */
+  getWarpBeacons() {
+    return this.beacons.filter((b) => b.enabled && (b.kind === 'warp' || b.spec?.kind === 'warp'));
   }
 
   rebake() {
@@ -1696,16 +1740,18 @@ export class SpaceEnvironment {
     }
     for (let i = 0; i < this.beacons.length; i++) {
       const b = this.beacons[i];
+      if (!b.enabled) continue;
       b.pulsePhase += dt * 2.4;
-      b.core.rotation.y += dt * 0.7;
-      b.core.rotation.x += dt * 0.35;
+      b.core.rotation.y += dt * (b.isWarp ? 0.9 : 0.7);
+      if (!b.isWarp) b.core.rotation.x += dt * 0.35;
       b.ring.rotation.z -= dt * 0.55;
       b.halo.rotation.x += dt * 0.4;
       const pulse = 0.72 + 0.28 * Math.sin(b.pulsePhase);
-      const scale = 18 + 9 * Math.pow(0.5 + 0.5 * Math.sin(b.pulsePhase * 1.15), 2);
+      const baseScale = b.isWarp ? 24 : 18;
+      const scale = baseScale + 9 * Math.pow(0.5 + 0.5 * Math.sin(b.pulsePhase * 1.15), 2);
       b.sprite.scale.set(scale, scale, 1);
       b.sprite.material.opacity = 0.55 + 0.35 * pulse;
-      b.core.material.emissiveIntensity = 1.0 + 0.85 * pulse;
+      b.core.material.emissiveIntensity = (b.isWarp ? 1.35 : 1.0) + 0.85 * pulse;
     }
 
     // Smoothly blend ambient asteroid/debris densities toward the nearest Site's overrides

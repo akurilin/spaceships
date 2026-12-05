@@ -350,7 +350,117 @@
         }
       ],
       "heroAsteroids": [],
-      "beacons": [],
+      "beacons": [
+        {
+          "id": "warp-viridian-grave",
+          "name": "Viridian Grave",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 8, -48],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "aureate-drift",
+      "beat": 2,
+      "name": "Aureate Drift",
+      "subtitle": "Sulfur Moon Salvage Field",
+      "role": "exploration",
+      "storyNote": "Broken escort hulls tumbling across Aureate's pale sulfur crescent.",
+      "nextSiteId": "nereid-armada-wake",
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "viridian-moon",
+        "offsetDir": [-0.62, -0.22, 0.75],
+        "altitudeKm": 1800
+      },
+      "arrival": {
+        "pos": [0, 10, 210],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1100,
+      "ambient": {
+        "asteroidDensity": 0.28,
+        "debrisDensity": 0.84
+      },
+      "gates": [],
+      "derelicts": [],
+      "heroDebris": [
+        { "id": "cathedral-rib-arch", "pos": [-76, 18, -195], "rot": [0.12, 0.42, -0.18], "scale": 28, "spin": [0.004, 0.006, 0] },
+        { "id": "gothic-prow-ram", "pos": [88, -22, -255], "rot": [0.28, -0.68, 0.35], "scale": 26, "spin": [-0.006, 0.009, 0.004] },
+        { "id": "broadside-gun-casemate", "pos": [-44, -36, -315], "rot": [-0.22, 0.82, 0.25], "scale": 22, "spin": [0.008, -0.007, 0] }
+      ],
+      "heroAsteroids": [
+        { "variant": 0, "pos": [132, 42, -185], "rot": [0.3, 0.7, 0.4], "scale": [46, 52, 42], "spin": [0.002, 0.004, 0] }
+      ],
+      "beacons": [
+        {
+          "id": "warp-aureate-drift",
+          "name": "Aureate Drift",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 12, 210],
+          "color": "#6ce4ff"
+        }
+      ],
+      "volumetricClouds": []
+    },
+    {
+      "id": "nereid-armada-wake",
+      "beat": 3,
+      "name": "Nereid Armada Wake",
+      "subtitle": "Emerald Giant Ring Graveyard",
+      "role": "climax",
+      "storyNote": "The snapped spine of a flagship dreadnought suspended over Nereid's emerald rings.",
+      "nextSiteId": null,
+      "anchor": {
+        "type": "celestial",
+        "celestialId": "viridian-hero",
+        "offsetDir": [0.64, -0.15, 0.75],
+        "altitudeKm": 32000
+      },
+      "arrival": {
+        "pos": [0, 14, 240],
+        "yaw": 0,
+        "pitch": 0
+      },
+      "radius": 1400,
+      "ambient": {
+        "asteroidDensity": 0.14,
+        "debrisDensity": 0.88
+      },
+      "gates": [],
+      "derelicts": [
+        {
+          "name": "Dreadnought Reliquary",
+          "subtitle": "Severed Flagship Spine",
+          "pos": [-68, 26, -340],
+          "rot": [0.42, 0.35, -0.68],
+          "scale": 1.25
+        }
+      ],
+      "heroDebris": [
+        { "id": "command-citadel-spire", "pos": [96, -18, -210], "rot": [-0.3, -0.45, 0.38], "scale": 24, "spin": [0.006, -0.008, 0] },
+        { "id": "keel-spine-segment", "pos": [-108, -42, -230], "rot": [0.22, 0.62, 0.55], "scale": 26, "spin": [0.005, 0.008, 0] },
+        { "id": "curved-armor-plate", "pos": [62, 54, -310], "rot": [0.4, -0.58, 0.75], "scale": 24, "spin": [0.008, 0.006, 0] }
+      ],
+      "heroAsteroids": [],
+      "beacons": [
+        {
+          "id": "warp-nereid-wake",
+          "name": "Nereid Armada Wake",
+          "subtitle": "Warp Beacon",
+          "kind": "warp",
+          "enabled": true,
+          "pos": [0, 14, 240],
+          "color": "#6ce4ff"
+        }
+      ],
       "volumetricClouds": []
     }
   ]

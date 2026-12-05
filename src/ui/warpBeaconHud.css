@@ -1,0 +1,299 @@
+/* =====================================================================
+   WARP BEACON HUD — Futuristic Diegetic Beacon Targeting & Autopilot UI
+   Always visible in flight (independent of [I] Object Inspector).
+   ===================================================================== */
+
+.wb-root {
+  position: fixed;
+  inset: 0;
+  z-index: 17;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.wb-root.is-active {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* On-screen beacon anchor */
+.wb-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.92));
+  transition: opacity 0.16s ease;
+}
+
+.wb-marker.is-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.wb-marker.is-left {
+  flex-direction: row-reverse;
+}
+
+.wb-marker.is-local {
+  opacity: 0.44;
+}
+
+/* 32x32 centered target reticle SVG (offset -16px so center sits exactly on world projection) */
+.wb-reticle {
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.wb-marker.is-left .wb-reticle {
+  margin-left: 0;
+  margin-right: -16px;
+}
+
+.wb-diamond-outer {
+  fill: rgba(108, 228, 255, 0.06);
+  stroke: rgba(132, 232, 255, 0.85);
+  stroke-width: 1.15;
+  transition: stroke 0.14s ease, fill 0.14s ease, transform 0.18s ease;
+  transform-origin: 0 0;
+}
+
+.wb-diamond-inner {
+  fill: rgba(215, 248, 255, 0.92);
+  transition: fill 0.14s ease;
+}
+
+.wb-brackets {
+  fill: none;
+  stroke: rgba(160, 240, 255, 0);
+  stroke-width: 1.35;
+  transform-origin: 0 0;
+  transform: scale(1.38);
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), stroke 0.16s ease;
+}
+
+.wb-progress-track {
+  fill: none;
+  stroke: rgba(132, 232, 255, 0.18);
+  stroke-width: 1.6;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.wb-progress-arc {
+  fill: none;
+  stroke: #fff3c4;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: 0 0;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+/* Hovered / mouse-over locked state */
+.wb-marker.is-hovered .wb-diamond-outer {
+  fill: rgba(140, 240, 255, 0.18);
+  stroke: #b8f6ff;
+  stroke-width: 1.4;
+}
+
+.wb-marker.is-hovered .wb-brackets {
+  stroke: #8ef0ff;
+  transform: scale(1);
+}
+
+/* Active autopilot target (aligning / charging / warping) */
+.wb-marker.is-locked .wb-diamond-outer {
+  fill: rgba(255, 236, 178, 0.18);
+  stroke: #ffebb8;
+  stroke-width: 1.5;
+}
+
+.wb-marker.is-locked .wb-diamond-inner {
+  fill: #fff7dc;
+}
+
+.wb-marker.is-locked .wb-brackets {
+  stroke: #ffebb8;
+  transform: scale(0.95);
+}
+
+.wb-marker.is-locked .wb-progress-track,
+.wb-marker.is-locked .wb-progress-arc {
+  opacity: 1;
+}
+
+.wb-marker.is-warping .wb-diamond-outer,
+.wb-marker.is-warping .wb-brackets {
+  stroke: #e4d4ff;
+}
+
+.wb-marker.is-warping .wb-progress-arc {
+  stroke: #dccfff;
+}
+
+/* Compact futuristic label beside reticle */
+.wb-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: nowrap;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 1),
+    0 0 10px rgba(0, 0, 0, 0.92);
+}
+
+.wb-marker.is-left .wb-label {
+  align-items: flex-end;
+}
+
+.wb-name {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(210, 246, 255, 0.94);
+  line-height: 1.2;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(110, 224, 255, 0.42);
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.wb-marker.is-hovered .wb-name {
+  color: #ffffff;
+  border-bottom-color: rgba(154, 244, 255, 0.85);
+}
+
+.wb-marker.is-locked .wb-name {
+  color: #fff6dc;
+  border-bottom-color: rgba(255, 232, 168, 0.82);
+}
+
+.wb-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(186, 228, 242, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-action {
+  display: none;
+  margin-top: 4px;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #04131c;
+  background: rgba(132, 236, 255, 0.92);
+  border-radius: 1px;
+  text-shadow: none;
+  box-shadow: 0 0 12px rgba(108, 228, 255, 0.55);
+}
+
+.wb-marker.is-hovered .wb-action {
+  display: inline-block;
+}
+
+.wb-marker.is-locked .wb-action {
+  display: inline-block;
+  color: #161004;
+  background: rgba(255, 235, 178, 0.95);
+  box-shadow: 0 0 14px rgba(255, 232, 168, 0.58);
+}
+
+.wb-marker.is-warping .wb-action {
+  color: #120922;
+  background: rgba(224, 206, 255, 0.95);
+  box-shadow: 0 0 14px rgba(180, 140, 255, 0.65);
+}
+
+/* Off-screen perimeter directional chevron */
+.wb-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  pointer-events: none;
+  opacity: 0.68;
+  filter: drop-shadow(0 1px 5px rgba(0, 0, 0, 0.95));
+}
+
+.wb-edge.is-left {
+  flex-direction: row-reverse;
+}
+
+.wb-edge-arrow {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.wb-edge-arrow path {
+  fill: rgba(116, 230, 255, 0.2);
+  stroke: rgba(132, 236, 255, 0.88);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+
+.wb-edge-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(196, 236, 248, 0.78);
+  line-height: 1.25;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 1);
+}
+
+.wb-edge.is-left .wb-edge-text {
+  align-items: flex-end;
+}
+
+.wb-edge-dist {
+  color: rgba(154, 214, 232, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .wb-name {
+    font-size: 9.5px;
+  }
+
+  .wb-meta,
+  .wb-action {
+    font-size: 7.5px;
+  }
+
+  .wb-edge-text {
+    font-size: 7.5px;
+  }
+}
