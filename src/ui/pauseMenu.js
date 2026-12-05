@@ -69,6 +69,7 @@ export function createPauseMenu({
         <span><kbd>X</kbd>All Stop</span>
         <span><kbd>Q/E</kbd>Roll</span>
         <span><kbd>F</kbd>Interact / Warp</span>
+        <span><kbd>TAB</kbd>Cycle Beacon</span>
         <span><kbd>ALT</kbd>Free Look</span>
         <span><kbd>M</kbd>Level Editor</span>
         <span><kbd>I</kbd>Toggle Info</span>

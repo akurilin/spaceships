@@ -11,6 +11,7 @@ const KEYS_ROLL_LEFT = ['KeyQ'];
 const KEYS_ROLL_RIGHT = ['KeyE'];
 const KEY_ALL_STOP = 'KeyX';
 const KEYS_INTERACT = ['KeyF']; // press F while aiming at a warp beacon to engage autopilot warp
+const KEY_CYCLE_TARGET = 'Tab'; // tap Tab to cycle beacons inside a hovered cluster
 const KEYS_FREE_LOOK = ['AltLeft', 'AltRight']; // hold to orbit camera around ship without steering
 
 export class InputManager {
@@ -27,6 +28,7 @@ export class InputManager {
     onHangarDrag,
     onAllStop,
     onWarpTrigger,
+    onCycleTarget,
     onWheelZoom,
     onCenterAim
   }) {
@@ -42,6 +44,7 @@ export class InputManager {
     this.onHangarDrag = onHangarDrag;
     this.onAllStop = onAllStop;
     this.onWarpTrigger = onWarpTrigger;
+    this.onCycleTarget = onCycleTarget;
     this.onWheelZoom = onWheelZoom;
     this.onCenterAim = onCenterAim;
 
@@ -227,6 +230,10 @@ export class InputManager {
           this.freeLookDeltaX = 0;
           this.freeLookDeltaY = 0;
         }
+      }
+      if (this.flightActive && e.code === KEY_CYCLE_TARGET) {
+        e.preventDefault();
+        if (!e.repeat) this.onCycleTarget?.();
       }
       this.keys.add(e.code);
       if (this.flightActive && e.code === KEY_ALL_STOP && !e.repeat) this.onAllStop?.();

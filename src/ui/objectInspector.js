@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './objectInspector.css';
 import { formatDistance as formatUnits, au } from '../config/units.js';
+import { placeRectWithoutOverlap, isNearWarpAnchor } from './hudMarkerLayout.js';
 
 /* =====================================================================
    OBJECT INSPECTOR — Toggleable [I] Minimalist Object Markers
@@ -246,7 +247,7 @@ export function createObjectInspector({
     return pt;
   }
 
-  function update({ camera, environment, sector, shipPosition }) {
+  function update({ camera, environment, sector, shipPosition, occupiedRects = [], warpAnchors = [] }) {
     syncVisibility();
     if (!visible || !camera || !environment || !sector) return;
 
@@ -299,10 +300,11 @@ export function createObjectInspector({
       }
     }
 
-    // 2. Planets & Moons
+    // 2. Planets & Moons (suppress when a Warp Beacon already occupies this exact sightline)
     for (const c of environment.celestials) {
       const pt = projectCelestial(c, camera, viewW, viewH, environment.celestials);
       if (!pt) continue;
+      if (isNearWarpAnchor(pt.x, pt.y, warpAnchors)) continue;
 
       const info = getCelestialInfo(c.spec);
       const rawDist = shipPosition.distanceTo(c.group.position);
@@ -436,7 +438,11 @@ export function createObjectInspector({
       }
     }
 
-    // Render pooled markers directly at each object's center (flip label left near right edge)
+    // Render pooled markers with unified vertical de-overlap against warp beacons & each other
+    const KIND_PRIORITY = { beacon: 60, site: 50, star: 40, planet: 30, moon: 25, structure: 15 };
+    contacts.sort((a, b) => (KIND_PRIORITY[b.kind] || 0) - (KIND_PRIORITY[a.kind] || 0));
+
+    const placedRects = occupiedRects.length > 0 ? [...occupiedRects] : [];
     const activeIds = new Set();
     for (const c of contacts) {
       activeIds.add(c.id);
@@ -449,15 +455,16 @@ export function createObjectInspector({
         entry.lastLeft = flipLeft;
       }
 
-      // Position so the 14px diamond center sits directly at (c.x, c.y)
-      if (flipLeft) {
-        const w = entry.el.offsetWidth || 160;
-        const h = entry.el.offsetHeight || 28;
-        entry.el.style.transform = `translate3d(${(c.x - w).toFixed(1)}px, ${(c.y - h * 0.5).toFixed(1)}px, 0)`;
-      } else {
-        const h = entry.el.offsetHeight || 28;
-        entry.el.style.transform = `translate3d(${c.x.toFixed(1)}px, ${(c.y - h * 0.5).toFixed(1)}px, 0)`;
-      }
+      const w = entry.el.offsetWidth || 168;
+      const h = entry.el.offsetHeight || 28;
+      const left = flipLeft ? c.x - w : c.x;
+      const placed = placeRectWithoutOverlap(
+        { left, top: c.y - h * 0.5, width: w, height: h },
+        placedRects,
+        { gap: 5, minY: 16, maxY: viewH - 16 }
+      );
+      placedRects.push(placed.rect);
+      entry.el.style.transform = `translate3d(${left.toFixed(1)}px, ${placed.top.toFixed(1)}px, 0)`;
     }
 
     for (const [id, entry] of markerPool.entries()) {

@@ -1255,6 +1255,11 @@ const inputManager = new InputManager({
   onWarpTrigger: () => {
     triggerBeaconWarp(null, { fromKey: true });
   },
+  onCycleTarget: () => {
+    if (!isMenuPaused() && !warpArrival.active) {
+      warpBeaconHud.cycleHoveredCluster(1);
+    }
+  },
   onWheelZoom: (deltaY) => {
     cameraRig.addZoom(deltaY);
   },
@@ -2632,7 +2637,14 @@ function animate() {
       environment,
       sector: currentSector
     });
-    objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
+    objectInspector.update({
+      camera,
+      environment,
+      sector: currentSector,
+      shipPosition: flight.position,
+      occupiedRects: beaconHudState.occupiedRects,
+      warpAnchors: beaconHudState.warpAnchors
+    });
 
     // Sync ship transform, engine plumes, and ribbon contrails
     activeShip.group.position.copy(flight.position);
