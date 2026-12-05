@@ -27,12 +27,15 @@ const STRAFE_BANK = 0.32;
  * it, so turns build up and glide to a stop instead of snapping.
  *   full stick:  ~50°/s top turn rate, ~1 s to build up, ~1 s to coast out
  */
-// Input filter on raw stick/mouse before it becomes a target rate (1/s)
+// Input filter on raw stick/keyboard before it becomes a target rate (1/s)
 const STEER_SMOOTHING = 5.0;
 // Multiplier on each ship's yawRate/pitchRate (rad/s at full deflection)
-const TURN_RATE_SCALE = 0.58;
+export const TURN_RATE_SCALE = 0.58;
 // How quickly actual turn rate chases the target (1/s); lower = more momentum / glide
-const TURN_RESPONSE = 1.9;
+export const TURN_RESPONSE = 1.9;
+// Faster angular braking (1/s) used by Virtual Joystick when returning to neutral or reversing,
+// preventing the ~1s coast-out tail from causing pilot-induced oscillation
+const TURN_BRAKE_RESPONSE = 5.2;
 // Fraction of each ship's maxBank used for the cosmetic lean into turns
 const BANK_SCALE = 0.55;
 // Lean easing as a fraction of the ship's rollRate (slower = smoother lean in/out)
@@ -41,8 +44,8 @@ const BANK_SMOOTHING = 0.45;
 // momentum further through a turn before the path catches up
 const VELOCITY_RESPONSE = 3.0;
 // Q/E roll: max roll rate (rad/s) and how quickly it spins up / settles (1/s)
-const ROLL_RATE = 1.3;
-const ROLL_RESPONSE = 2.4;
+export const ROLL_RATE = 1.3;
+export const ROLL_RESPONSE = 2.4;
 
 /*
  * Orientation model
@@ -156,19 +159,36 @@ export class FlightController {
   update(dt, input, resolveCollision = null) {
     const cfg = this.config;
 
-    // 1. Gentle filter on steering input
-    const steerSmooth = 1 - Math.exp(-STEER_SMOOTHING * dt);
-    this.smoothSteerX += (input.steerX - this.smoothSteerX) * steerSmooth;
-    this.smoothSteerY += (input.steerY - this.smoothSteerY) * steerSmooth;
+    // 1. Gentle filter on raw stick/keyboard steering; closed-loop mouse-aim PD bypasses
+    // this extra lag pole so angular momentum stays critically damped with zero overshoot
+    if (input.directRate) {
+      this.smoothSteerX = input.steerX;
+      this.smoothSteerY = input.steerY;
+    } else {
+      const steerSmooth = 1 - Math.exp(-STEER_SMOOTHING * dt);
+      this.smoothSteerX += (input.steerX - this.smoothSteerX) * steerSmooth;
+      this.smoothSteerY += (input.steerY - this.smoothSteerY) * steerSmooth;
+    }
 
     // 2. Rotate the body about its OWN axes (6-DOF): steering X → yaw about local up,
     // steering Y → pitch about local right, Q/E → roll about local forward. No pitch clamp
     // or auto-levelling: in space there is no "up", and the camera rolls with you.
     this.smoothRoll += ((input.roll || 0) - this.smoothRoll) * (1 - Math.exp(-ROLL_RESPONSE * dt));
-    // Angular momentum: actual turn rates ease toward the stick's target rates
-    const turnAlpha = 1 - Math.exp(-TURN_RESPONSE * dt);
-    this.yawVel += (this.smoothSteerX * cfg.yawRate * TURN_RATE_SCALE - this.yawVel) * turnAlpha;
-    this.pitchVel += (this.smoothSteerY * cfg.pitchRate * TURN_RATE_SCALE - this.pitchVel) * turnAlpha;
+    // Angular momentum: actual turn rates ease toward the stick's target rates.
+    // When `crispBrake` is set (Virtual Joystick), building into a turn keeps weighty momentum
+    // while returning to neutral / reversing brakes crisply so the ship settles straight on cue.
+    const targetYawVel = this.smoothSteerX * cfg.yawRate * TURN_RATE_SCALE;
+    const targetPitchVel = this.smoothSteerY * cfg.pitchRate * TURN_RATE_SCALE;
+    const yawRate =
+      input.crispBrake && (Math.abs(targetYawVel) < Math.abs(this.yawVel) || targetYawVel * this.yawVel < 0)
+        ? TURN_BRAKE_RESPONSE
+        : TURN_RESPONSE;
+    const pitchRate =
+      input.crispBrake && (Math.abs(targetPitchVel) < Math.abs(this.pitchVel) || targetPitchVel * this.pitchVel < 0)
+        ? TURN_BRAKE_RESPONSE
+        : TURN_RESPONSE;
+    this.yawVel += (targetYawVel - this.yawVel) * (1 - Math.exp(-yawRate * dt));
+    this.pitchVel += (targetPitchVel - this.pitchVel) * (1 - Math.exp(-pitchRate * dt));
     // steerX > 0 turns right (negative rotation about +Y)
     this._applyLocalRotation(AXIS_Y, -this.yawVel * dt);
     // steerY > 0 pitches nose UP (positive rotation about +X)

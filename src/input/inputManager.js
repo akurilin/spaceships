@@ -1,12 +1,3 @@
-// Mouse-aim tuning: pixels of mouse travel (while pointer-locked) to reach full stick deflection.
-// e.g. 300px right = hard right turn. The aim point stays where you leave it (no auto-centering),
-// so the ship keeps turning until you bring the mouse back, like a virtual joystick.
-const MOUSE_FULL_DEFLECTION_PX = 300;
-const MOUSE_AIM_DEADZONE = 0.05;
-// Response curve exponent: >1 makes small mouse offsets very gentle while full deflection
-// still reaches the max turn rate. e.g. with 1.5: 100px → ~16% turn rate, 200px → ~52%.
-const MOUSE_RESPONSE_EXPONENT = 1.5;
-
 // Keyboard bindings: W/S throttle up/down, X all stop, A/D strafe, arrows steer, Q/E roll
 const KEYS_THROTTLE_UP = ['KeyW'];
 const KEYS_THROTTLE_DOWN = ['KeyS'];
@@ -20,6 +11,7 @@ const KEYS_ROLL_LEFT = ['KeyQ'];
 const KEYS_ROLL_RIGHT = ['KeyE'];
 const KEY_ALL_STOP = 'KeyX';
 const KEYS_HYPERSPEED = ['ShiftLeft', 'ShiftRight']; // hold to charge & sustain hyperspeed
+const KEYS_FREE_LOOK = ['AltLeft', 'AltRight']; // hold to orbit camera around ship without steering
 
 export class InputManager {
   constructor({
@@ -34,7 +26,8 @@ export class InputManager {
     rollRightBtn,
     onHangarDrag,
     onAllStop,
-    onWheelZoom
+    onWheelZoom,
+    onCenterAim
   }) {
     this.canvas = canvas;
     this.joystickZone = joystickZone;
@@ -48,6 +41,7 @@ export class InputManager {
     this.onHangarDrag = onHangarDrag;
     this.onAllStop = onAllStop;
     this.onWheelZoom = onWheelZoom;
+    this.onCenterAim = onCenterAim;
 
     this.invertY = false;
     this.sensitivity = 1.0;
@@ -78,10 +72,14 @@ export class InputManager {
     this.dragX = 0;
     this.dragY = 0;
 
-    // Pointer-locked mouse aim (desktop): accumulated virtual stick position, unit disc
-    this.mouseAimX = 0;
-    this.mouseAimY = 0;
+    // Pointer-locked mouse steering delta (desktop world-space mouse aim)
+    this.mouseDeltaX = 0;
+    this.mouseDeltaY = 0;
     this.pointerLocked = false;
+
+    // Free-look mouse travel accumulated while Alt/Option is held in flight
+    this.freeLookDeltaX = 0;
+    this.freeLookDeltaY = 0;
 
     this._bindKeyboard();
     this._bindJoystick();
@@ -120,9 +118,32 @@ export class InputManager {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock?.();
   }
 
-  /** Current mouse aim point in [-1, 1] (for drawing the reticle), or null when not captured. */
-  getMouseAim() {
-    return this.pointerLocked ? { x: this.mouseAimX, y: this.mouseAimY } : null;
+  /** True when desktop pointer lock is active on the flight viewport. */
+  isPointerLocked() {
+    return this.pointerLocked;
+  }
+
+  /** Returns and clears accumulated pointer-locked steering mouse travel since the previous frame. */
+  consumeMouseDelta() {
+    const dx = this.mouseDeltaX;
+    const dy = this.mouseDeltaY;
+    this.mouseDeltaX = 0;
+    this.mouseDeltaY = 0;
+    return { dx, dy };
+  }
+
+  /** True while holding Alt/Option in pointer-locked flight to orbit the camera around the ship. */
+  isFreeLooking() {
+    return this.flightActive && this.pointerLocked && KEYS_FREE_LOOK.some((k) => this.keys.has(k));
+  }
+
+  /** Returns and clears accumulated free-look mouse travel since the previous frame. */
+  consumeFreeLookDelta() {
+    const dx = this.freeLookDeltaX;
+    const dy = this.freeLookDeltaY;
+    this.freeLookDeltaX = 0;
+    this.freeLookDeltaY = 0;
+    return { dx, dy };
   }
 
   setFlightActive(active) {
@@ -132,6 +153,10 @@ export class InputManager {
       this._resetTouchButtons();
       this.dragX = 0;
       this.dragY = 0;
+      this.mouseDeltaX = 0;
+      this.mouseDeltaY = 0;
+      this.freeLookDeltaX = 0;
+      this.freeLookDeltaY = 0;
       this.releaseMouseCapture();
     }
   }
@@ -144,23 +169,28 @@ export class InputManager {
   _bindPointerLock() {
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.canvas;
-      // Re-center the aim whenever capture starts or ends so the ship doesn't jerk
-      this.mouseAimX = 0;
-      this.mouseAimY = 0;
+      // Clear any queued mouse travel whenever capture starts or ends so the ship doesn't jerk
+      this.mouseDeltaX = 0;
+      this.mouseDeltaY = 0;
+      this.freeLookDeltaX = 0;
+      this.freeLookDeltaY = 0;
     });
 
     document.addEventListener('mousemove', (e) => {
       if (!this.pointerLocked || !this.flightActive) return;
-      const denom = MOUSE_FULL_DEFLECTION_PX / Math.max(0.3, this.sensitivity);
-      this.mouseAimX += e.movementX / denom;
-      // Mouse up (negative movementY) = nose up
-      this.mouseAimY -= e.movementY / denom;
-      // Clamp to unit disc so diagonal aim isn't stronger than straight aim
-      const mag = Math.hypot(this.mouseAimX, this.mouseAimY);
-      if (mag > 1) {
-        this.mouseAimX /= mag;
-        this.mouseAimY /= mag;
+      // Safety net: clear any missed Alt keyup if a real hardware event reports Alt is up
+      if (e.isTrusted && !e.altKey && !e.getModifierState?.('AltGraph')) {
+        for (const k of KEYS_FREE_LOOK) this.keys.delete(k);
       }
+      if (this.isFreeLooking()) {
+        const sens = Math.max(0.3, this.sensitivity);
+        const ySign = this.invertY ? 1 : -1;
+        this.freeLookDeltaX += e.movementX * sens;
+        this.freeLookDeltaY += e.movementY * sens * ySign;
+        return;
+      }
+      this.mouseDeltaX += e.movementX;
+      this.mouseDeltaY += e.movementY;
     });
   }
 
@@ -169,17 +199,35 @@ export class InputManager {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         if (this.flightActive) e.preventDefault();
       }
+      if (this.flightActive && this.pointerLocked && KEYS_FREE_LOOK.includes(e.code)) {
+        e.preventDefault();
+        if (!e.repeat) {
+          // Clear queued mouse deltas on entering free-look so aim stays frozen on current heading
+          this.mouseDeltaX = 0;
+          this.mouseDeltaY = 0;
+          this.freeLookDeltaX = 0;
+          this.freeLookDeltaY = 0;
+        }
+      }
       this.keys.add(e.code);
       if (this.flightActive && e.code === KEY_ALL_STOP && !e.repeat) this.onAllStop?.();
-
     });
 
     window.addEventListener('keyup', (e) => {
+      if (this.flightActive && this.pointerLocked && KEYS_FREE_LOOK.includes(e.code)) {
+        e.preventDefault();
+        this.freeLookDeltaX = 0;
+        this.freeLookDeltaY = 0;
+      }
       this.keys.delete(e.code);
     });
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.mouseDeltaX = 0;
+      this.mouseDeltaY = 0;
+      this.freeLookDeltaX = 0;
+      this.freeLookDeltaY = 0;
       this._resetStick();
       this._resetTouchButtons();
     });
@@ -316,10 +364,19 @@ export class InputManager {
 
   _bindCanvasDrag() {
     const el = this.canvas;
+    el.addEventListener('contextmenu', (e) => {
+      if (this.flightActive && this.pointerLocked) e.preventDefault();
+    });
+
     el.addEventListener('pointerdown', (e) => {
       if (!this.flightActive && !this.hangarActive) return;
-      // Desktop: clicking the viewport in flight captures the mouse instead of drag-steering
+      // Desktop: right-click while captured snaps virtual joystick back to center; left-click captures
       if (this.flightActive && e.pointerType === 'mouse') {
+        if (this.pointerLocked && e.button === 2) {
+          e.preventDefault();
+          this.onCenterAim?.();
+          return;
+        }
         this.requestMouseCapture();
         return;
       }
@@ -362,23 +419,17 @@ export class InputManager {
     const has = (codes) => codes.some((c) => this.keys.has(c));
     const axis = (neg, pos) => (has(pos) ? 1 : 0) - (has(neg) ? 1 : 0);
 
-    // Mouse aim with a small deadzone, rescaled so motion past the deadzone starts from zero
-    let mx = 0;
-    let my = 0;
-    if (this.pointerLocked) {
-      const mag = Math.hypot(this.mouseAimX, this.mouseAimY);
-      if (mag > MOUSE_AIM_DEADZONE) {
-        const scaled = Math.pow((mag - MOUSE_AIM_DEADZONE) / (1 - MOUSE_AIM_DEADZONE), MOUSE_RESPONSE_EXPONENT);
-        mx = (this.mouseAimX / mag) * scaled;
-        my = (this.mouseAimY / mag) * scaled;
-      }
-    }
+    const freeLook = this.isFreeLooking();
 
-    // Combine arrow keys, mouse aim, virtual thumbstick, and touch drag
+    // Direct steering from arrow keys, virtual thumbstick, and touch drag
     const clamp1 = (v) => Math.max(-1, Math.min(1, v));
-    const steerX = clamp1(axis(KEYS_STEER_LEFT, KEYS_STEER_RIGHT) + mx + this.stickX + this.dragX);
-    let steerY = clamp1(axis(KEYS_STEER_DOWN, KEYS_STEER_UP) + my + this.stickY + this.dragY);
+    const keyX = axis(KEYS_STEER_LEFT, KEYS_STEER_RIGHT);
+    const keyY = axis(KEYS_STEER_DOWN, KEYS_STEER_UP);
+    const steerX = clamp1(keyX + this.stickX + this.dragX);
+    let steerY = clamp1(keyY + this.stickY + this.dragY);
     if (this.invertY) steerY = -steerY;
+    const hasDirectSteer =
+      keyX !== 0 || keyY !== 0 || this.stickX !== 0 || this.stickY !== 0 || this.dragX !== 0 || this.dragY !== 0;
 
     // +1 = W / touch Boost (throttle up), -1 = S / touch Brake (throttle down)
     const throttle = clamp1(
@@ -391,6 +442,16 @@ export class InputManager {
     );
     const hyperspeed = this.touchWarp || KEYS_HYPERSPEED.some((k) => this.keys.has(k));
 
-    return { steerX, steerY, throttle, strafe, roll, hyperspeed };
+    return {
+      steerX,
+      steerY,
+      throttle,
+      strafe,
+      roll,
+      hyperspeed,
+      freeLook,
+      hasDirectSteer,
+      pointerLocked: this.pointerLocked
+    };
   }
 }

@@ -522,8 +522,8 @@ body {
 /* Subtle center flight reticle */
 .flight-reticle {
   position: fixed;
-  left: 50%;
-  top: 46%;
+  left: 0;
+  top: 0;
   width: 42px;
   height: 42px;
   margin-left: -21px;
@@ -533,7 +533,7 @@ body {
   align-items: center;
   justify-content: center;
   opacity: 0.48;
-  transition: transform 0.06s linear;
+  will-change: transform;
 }
 
 .reticle-ring {

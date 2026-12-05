@@ -87,14 +87,20 @@ export function createFlightHud({ root } = {}) {
       <div class="fhud-status-line"></div>
     </div>
 
-    <!-- Upper-center: Planetary Collision Avoidance Autopilot Warning -->
-    <div class="fhud-avoidance-alert" role="alert" aria-live="assertive" aria-hidden="true">
+    <!-- Upper-center: Flight Computer Alert (Red: Collision Avoidance / White: Orbital Gravity Well) -->
+    <div class="fhud-avoidance-alert" data-tone="danger" role="alert" aria-live="assertive" aria-hidden="true">
       <div class="fhud-avoidance-rule" aria-hidden="true"></div>
       <div class="fhud-avoidance-head">
-        <svg class="fhud-avoidance-icon" viewBox="0 0 16 14" aria-hidden="true">
+        <svg class="fhud-avoidance-icon fhud-icon-danger" viewBox="0 0 16 14" aria-hidden="true">
           <path d="M8 1.2 L14.8 12.8 L1.2 12.8 Z" />
           <line x1="8" y1="5.2" x2="8" y2="9.1" />
           <circle cx="8" cy="11" r="0.65" />
+        </svg>
+        <svg class="fhud-avoidance-icon fhud-icon-orbital" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.6" />
+          <circle cx="8" cy="8" r="1.8" />
+          <line x1="8" y1="0.8" x2="8" y2="3.2" />
+          <line x1="8" y1="12.8" x2="8" y2="15.2" />
         </svg>
         <span class="fhud-avoidance-title">PLANETARY COLLISION AVOIDANCE</span>
       </div>
@@ -131,6 +137,7 @@ export function createFlightHud({ root } = {}) {
   const statusLineEl = layerEl.querySelector('.fhud-status-line');
   const radarBlipsEl = layerEl.querySelector('.fhud-radar-blips');
   const avoidanceEl = layerEl.querySelector('.fhud-avoidance-alert');
+  const avoidanceTitleEl = layerEl.querySelector('.fhud-avoidance-title');
   const avoidanceSubEl = layerEl.querySelector('.fhud-avoidance-sub');
 
   // Reusable scratch math for 3D radar projection (zero per-frame GC)
@@ -146,8 +153,10 @@ export function createFlightHud({ root } = {}) {
   let lastUnitStr = '';
   let lastPctStr = '';
   let lastStatusStr = '';
-  let lastAvoidActive = false;
-  let lastAvoidSub = '';
+  let lastAlertActive = false;
+  let lastAlertTone = '';
+  let lastAlertTitle = '';
+  let lastAlertSub = '';
 
   function setShip(shipConfig) {
     if (!shipConfig) return;
@@ -252,19 +261,46 @@ export function createFlightHud({ root } = {}) {
     if (!flight) return;
 
     const avoidActive = Boolean(avoidState?.active);
-    if (avoidActive !== lastAvoidActive) {
-      avoidanceEl.classList.toggle('is-active', avoidActive);
-      avoidanceEl.setAttribute('aria-hidden', avoidActive ? 'false' : 'true');
-      lastAvoidActive = avoidActive;
+    const orbitalBraking =
+      !avoidActive &&
+      hyperState?.phase === HYPERSPEED_PHASE.ENGAGED &&
+      Boolean(hyperState?.governed);
+
+    const alertActive = avoidActive || orbitalBraking;
+    const alertTone = avoidActive ? 'danger' : 'orbital';
+
+    if (alertActive !== lastAlertActive) {
+      avoidanceEl.classList.toggle('is-active', alertActive);
+      avoidanceEl.setAttribute('aria-hidden', alertActive ? 'false' : 'true');
+      lastAlertActive = alertActive;
     }
-    if (avoidActive) {
-      const bodyLabel = avoidState.bodyName ? avoidState.bodyName.toUpperCase() : '';
-      const subText = bodyLabel
-        ? `AUTOPILOT OVERRIDE · REDIRECTING AWAY FROM ${bodyLabel}`
-        : 'AUTOPILOT OVERRIDE · REDIRECTING COURSE';
-      if (subText !== lastAvoidSub) {
+    if (alertActive) {
+      if (alertTone !== lastAlertTone) {
+        avoidanceEl.dataset.tone = alertTone;
+        lastAlertTone = alertTone;
+      }
+      let titleText;
+      let subText;
+      if (avoidActive) {
+        const bodyLabel = avoidState.bodyName ? avoidState.bodyName.toUpperCase() : '';
+        titleText = 'PLANETARY COLLISION AVOIDANCE';
+        subText = bodyLabel
+          ? `AUTOPILOT OVERRIDE · REDIRECTING AWAY FROM ${bodyLabel}`
+          : 'AUTOPILOT OVERRIDE · REDIRECTING COURSE';
+      } else {
+        const bodyLabel = hyperState?.governedBodyName ? hyperState.governedBodyName.toUpperCase() : '';
+        titleText = 'ORBITAL GRAVITY WELL · DECELERATING';
+        subText = bodyLabel
+          ? `WARP GOVERNOR ACTIVE · ENTERING ${bodyLabel} ORBIT`
+          : 'WARP GOVERNOR ACTIVE · ENTERING PLANETARY ORBIT';
+      }
+      if (titleText !== lastAlertTitle) {
+        avoidanceTitleEl.textContent = titleText;
+        lastAlertTitle = titleText;
+      }
+      if (subText !== lastAlertSub) {
         avoidanceSubEl.textContent = subText;
-        lastAvoidSub = subText;
+        lastAlertSub = subText;
       }
     }
 

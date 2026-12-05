@@ -32,6 +32,8 @@ import { DynamicLightingRig } from './world/dynamicLighting.js';
 import { SHIP_ROSTER, buildSpaceship } from './ships/shipBuilder.js';
 import { EngineRibbonTrail, enginePlumeLevel } from './ships/exhaustEffects.js';
 import { FlightController } from './flight/flightController.js';
+import { MouseAimController } from './flight/mouseAim.js';
+import { VirtualJoystickController } from './flight/virtualJoystick.js';
 import { CameraRig } from './flight/cameraRig.js';
 import {
   WarpArrivalEffect,
@@ -379,6 +381,8 @@ let activeShipId = null;
 let activeTrails = [];
 
 const flight = new FlightController(SHIP_ROSTER[0].handling);
+const mouseAim = new MouseAimController();
+const virtualJoystick = new VirtualJoystickController();
 const cameraRig = new CameraRig(camera);
 const warpArrival = new WarpArrivalEffect(scene, { duration: settings.warpDuration });
 const sound = new SoundEngine({ enabled: settings.audio });
@@ -396,18 +400,31 @@ function resetHyperspeed() {
 
 const _tmpWorldPos = new THREE.Vector3();
 const _tmpAftDir = new THREE.Vector3();
-const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
-const _cruiseInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
-const _avoidInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0 };
+const _warpInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: false, crispBrake: false };
+const _cruiseInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: false, crispBrake: false };
+const _aimInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: true, crispBrake: false };
+const _vjoyInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: true, crispBrake: true };
+const _avoidInput = { steerX: 0, steerY: 0, throttle: 0, strafe: 0, roll: 0, directRate: false, crispBrake: false };
 // Steering authority while warping, so the ship commits to the heading you lined up instead
 // of allowing last-second sideways swings:
 //   regular flight 100% → mini-warp 50% (eases in with hyperState.level, e.g. lapping a planet)
 //                       → interplanetary cruise 25% (eases in with hyperState.cruise)
 const MINI_WARP_STEER_SCALE = 0.5;
 const INTERPLANETARY_STEER_SCALE = 0.25;
+// Max lead angle (rad) between aim cursor and ship nose while warping
+const MINI_WARP_MAX_AIM_LEAD = 0.72; // ~41°
+const INTERPLANETARY_MAX_AIM_LEAD = 0.44; // ~25°
+
+function resetMouseSteering() {
+  mouseAim.syncTo(flight.bodyQuaternion);
+  mouseAim.active = false;
+  virtualJoystick.reset();
+  virtualJoystick.active = false;
+}
 
 function armWarpArrival() {
   resetHyperspeed();
+  resetMouseSteering();
   hyperspeed.setAccent(currentSector.accent, activeShip?.config?.trailColor);
   const active = warpArrival.trigger(flight, currentSector.accent, activeShip?.config?.trailColor, {
     duration: settings.warpDuration
@@ -443,8 +460,10 @@ const flightHUD = document.getElementById('flight-hud');
 const shipViewHUD = document.getElementById('shipview-hud');
 
 const flightReticleEl = document.getElementById('flight-reticle');
+const flightBoresightEl = document.getElementById('flight-boresight');
+const flightVjoyCenterEl = document.getElementById('flight-vjoy-center');
+const flightAimTetherEl = document.getElementById('flight-aim-tether');
 const captureHintEl = document.getElementById('capture-hint');
-const RETICLE_AIM_RADIUS_PX = 120;
 const hudToastEl = document.getElementById('hud-toast');
 const touchControlsEl = document.getElementById('touch-controls');
 
@@ -488,6 +507,7 @@ function teleportToSite(siteOrId, { announce = true } = {}) {
     pitch: arr.pitch ?? 0,
     roll: arr.roll ?? 0
   });
+  resetMouseSteering();
   activeShip?.shield?.reset();
   // Immediately rebase floating origin so the ship sits cleanly at (0,0,0) with crisp float32 precision
   rebaseWorldOrigin(true);
@@ -615,6 +635,7 @@ function openPauseMenu() {
 
 // Exiting pointer lock via Escape during desktop flight opens the minimalist Pause Menu
 document.addEventListener('pointerlockchange', () => {
+  resetMouseSteering();
   if (document.pointerLockElement === canvas) {
     suppressPauseOnUnlock = false;
     return;
@@ -676,6 +697,7 @@ const settingsResetBtn = document.getElementById('settings-reset-btn');
 const settingsUrlPreview = document.getElementById('settings-url-preview');
 const settingsCopyUrlBtn = document.getElementById('settings-copy-url');
 
+const setSteering = document.getElementById('set-steering');
 const setInvertY = document.getElementById('set-invert-y');
 const setSensitivity = document.getElementById('set-sensitivity');
 const valSensitivity = document.getElementById('val-sensitivity');
@@ -1176,6 +1198,13 @@ const inputManager = new InputManager({
   onAllStop: () => flight.cutThrottle(),
   onWheelZoom: (deltaY) => {
     cameraRig.addZoom(deltaY);
+  },
+  onCenterAim: () => {
+    if (settings.steeringMode === 'vjoy') {
+      virtualJoystick.reset();
+    } else {
+      mouseAim.syncTo(flight.bodyQuaternion);
+    }
   }
 });
 
@@ -1292,6 +1321,7 @@ function applyAllSettings({ syncUrl = false } = {}) {
   syncShipViewHudControls();
 
   // Sync Settings Modal inputs
+  if (setSteering) setSteering.value = settings.steeringMode;
   setInvertY.checked = settings.invertY;
   setSensitivity.value = String(settings.sensitivity);
   valSensitivity.textContent = `${Number(settings.sensitivity).toFixed(2)}x`;
@@ -1333,6 +1363,11 @@ function closeSettingsModal() {
 }
 
 // Bind Settings Modal inputs
+setSteering?.addEventListener('change', () => {
+  settings.steeringMode = setSteering.value;
+  resetMouseSteering();
+  applyAllSettings({ syncUrl: true });
+});
 setInvertY.addEventListener('change', () => {
   settings.invertY = setInvertY.checked;
   applyAllSettings({ syncUrl: true });
@@ -2104,7 +2139,10 @@ if (import.meta.env.DEV) {
     },
     lightingRig,
     flight,
+    mouseAim,
+    virtualJoystick,
     cameraRig,
+    inputManager,
     warpArrival,
     hyperspeed,
     planetAvoidance,
@@ -2191,16 +2229,9 @@ function animate() {
     sound.update(0, false);
   } else {
     const rawInput = inputManager.getState();
+    const mouseDelta = inputManager.consumeMouseDelta();
+    const freeLookDelta = inputManager.consumeFreeLookDelta();
     const warpState = warpArrival.update(dt, flight, activeShip?.group);
-    let flightInput = rawInput;
-    if (warpState.active) {
-      _warpInput.steerX = rawInput.steerX * warpState.inputScale;
-      _warpInput.steerY = rawInput.steerY * warpState.inputScale;
-      _warpInput.throttle = rawInput.throttle * warpState.inputScale;
-      _warpInput.strafe = rawInput.strafe * warpState.inputScale;
-      _warpInput.roll = rawInput.roll * warpState.inputScale;
-      flightInput = _warpInput;
-    }
 
     // Hyperspeed pushes the ship directly; camera & contrails ride along in the same moving frame
     const hyperState = hyperspeed.update(dt, {
@@ -2228,13 +2259,108 @@ function animate() {
 
     const warpSteerScale = THREE.MathUtils.lerp(1, MINI_WARP_STEER_SCALE, hyperState.level);
     const steerScale = THREE.MathUtils.lerp(warpSteerScale, INTERPLANETARY_STEER_SCALE, hyperState.cruise);
-    if (steerScale < 1) {
-      _cruiseInput.steerX = flightInput.steerX * steerScale;
-      _cruiseInput.steerY = flightInput.steerY * steerScale;
-      _cruiseInput.throttle = flightInput.throttle;
-      _cruiseInput.strafe = flightInput.strafe;
-      _cruiseInput.roll = flightInput.roll;
-      flightInput = _cruiseInput;
+
+    // Modular desktop mouse steering (switchable in Settings):
+    //   - 'vjoy'     (Model 2, default): Tethered Virtual Joystick with fixed deadzone ring & crisp braking
+    //   - 'mouseAim' (Model 1):          World-Space Aim with aim-led spherical camera & PD flight computer
+    // Arrow keys / touch controls take over seamlessly in either mode.
+    const mouseControlled = rawInput.pointerLocked && !rawInput.hasDirectSteer;
+    const useMouseAim = mouseControlled && settings.steeringMode === 'mouseAim';
+    const useVJoy = mouseControlled && settings.steeringMode !== 'mouseAim';
+    let flightInput = rawInput;
+
+    if (useMouseAim) {
+      virtualJoystick.active = false;
+      virtualJoystick.reset();
+      if (!mouseAim.active) {
+        mouseAim.syncTo(flight.bodyQuaternion);
+        mouseAim.active = true;
+      }
+
+      if (warpState.active) {
+        mouseAim.syncTo(flight.bodyQuaternion);
+      } else {
+        if (!rawInput.freeLook && (mouseDelta.dx !== 0 || mouseDelta.dy !== 0)) {
+          mouseAim.applyMouseDelta(mouseDelta.dx, mouseDelta.dy, {
+            invertY: settings.invertY,
+            sensitivity: settings.sensitivity,
+            scale: steerScale
+          });
+        }
+        // Keep the aim cone forward inside the tunnel during mini-warp / interplanetary cruise
+        if (hyperState.level > 0.02) {
+          const maxLead = THREE.MathUtils.lerp(
+            THREE.MathUtils.lerp(Math.PI, MINI_WARP_MAX_AIM_LEAD, hyperState.level),
+            INTERPLANETARY_MAX_AIM_LEAD,
+            hyperState.cruise
+          );
+          mouseAim.clampAngleFrom(flight.bodyQuaternion, maxLead);
+        }
+      }
+
+      const aimCtrl = mouseAim.computeControl(flight, {
+        steerScale: warpState.active ? warpState.inputScale : steerScale,
+        manualRoll: rawInput.roll
+      });
+
+      _aimInput.steerX = aimCtrl.steerX;
+      _aimInput.steerY = aimCtrl.steerY;
+      _aimInput.throttle = warpState.active ? rawInput.throttle * warpState.inputScale : rawInput.throttle;
+      _aimInput.strafe = warpState.active ? rawInput.strafe * warpState.inputScale : rawInput.strafe;
+      _aimInput.roll = warpState.active
+        ? rawInput.roll * warpState.inputScale
+        : Math.abs(rawInput.roll) > 0.01
+          ? rawInput.roll
+          : aimCtrl.rollAssist;
+      _aimInput.directRate = true;
+      _aimInput.crispBrake = false;
+      flightInput = _aimInput;
+    } else if (useVJoy) {
+      mouseAim.active = false;
+      mouseAim.syncTo(flight.bodyQuaternion);
+      if (!virtualJoystick.active) {
+        virtualJoystick.reset();
+        virtualJoystick.active = true;
+      }
+
+      if (warpState.active || rawInput.freeLook) {
+        virtualJoystick.reset();
+      } else if (mouseDelta.dx !== 0 || mouseDelta.dy !== 0) {
+        virtualJoystick.applyMouseDelta(mouseDelta.dx, mouseDelta.dy, {
+          sensitivity: settings.sensitivity
+        });
+      }
+
+      const vjoyCtrl = virtualJoystick.computeControl({ invertY: settings.invertY });
+      const activeScale = warpState.active ? warpState.inputScale : steerScale;
+      _vjoyInput.steerX = vjoyCtrl.steerX * activeScale;
+      _vjoyInput.steerY = vjoyCtrl.steerY * activeScale;
+      _vjoyInput.throttle = warpState.active ? rawInput.throttle * warpState.inputScale : rawInput.throttle;
+      _vjoyInput.strafe = warpState.active ? rawInput.strafe * warpState.inputScale : rawInput.strafe;
+      _vjoyInput.roll = warpState.active ? rawInput.roll * warpState.inputScale : rawInput.roll;
+      _vjoyInput.directRate = true;
+      _vjoyInput.crispBrake = true;
+      flightInput = _vjoyInput;
+    } else {
+      mouseAim.active = false;
+      mouseAim.syncTo(flight.bodyQuaternion);
+      virtualJoystick.active = false;
+      virtualJoystick.reset();
+      if (warpState.active) {
+        _warpInput.steerX = rawInput.steerX * warpState.inputScale;
+        _warpInput.steerY = rawInput.steerY * warpState.inputScale;
+        _warpInput.throttle = rawInput.throttle * warpState.inputScale;
+        _warpInput.strafe = rawInput.strafe * warpState.inputScale;
+        _warpInput.roll = rawInput.roll * warpState.inputScale;
+        flightInput = _warpInput;
+      } else if (steerScale < 1) {
+        _cruiseInput.steerX = flightInput.steerX * steerScale;
+        _cruiseInput.steerY = flightInput.steerY * steerScale;
+        _cruiseInput.throttle = flightInput.throttle;
+        _cruiseInput.strafe = flightInput.strafe;
+        _cruiseInput.roll = flightInput.roll;
+        flightInput = _cruiseInput;
+      }
     }
 
     environment.update(dt, flight.position);
@@ -2255,6 +2381,8 @@ function animate() {
       _avoidInput.throttle = flightInput.throttle;
       _avoidInput.strafe = flightInput.strafe * (1 - k);
       _avoidInput.roll = flightInput.roll * (1 - k * 0.65);
+      _avoidInput.directRate = false;
+      _avoidInput.crispBrake = false;
       flightInput = _avoidInput;
     }
 
@@ -2270,21 +2398,134 @@ function animate() {
       cameraRig.triggerImpact(impact.intensity, impact.normal);
       sound.playShieldImpact(impact.intensity);
     }
-    cameraRig.update(dt, elapsed, flight, flight.isBoosting, settings.fov, warpState, hyperState);
 
-    // Update Flight HUD telemetry, 3D radar, Object Inspector overlay & subtle dynamic reticle
+    if (useMouseAim && !warpState.active) {
+      // Roll the aim horizon 1:1 with manual Q/E roll (including coast-out momentum)
+      mouseAim.stepManualRoll(dt, rawInput.roll);
+      // Let aim yield smoothly to planetary collision avoidance so release never snaps back down
+      if (avoidState.active && avoidState.strength > 0) {
+        mouseAim.blendToward(flight.bodyQuaternion, 1 - Math.exp(-6.0 * avoidState.strength * dt));
+      }
+    } else {
+      mouseAim.syncTo(flight.bodyQuaternion);
+    }
+
+    cameraRig.setFreeLookActive(rawInput.freeLook);
+    if (rawInput.freeLook && (freeLookDelta.dx !== 0 || freeLookDelta.dy !== 0)) {
+      cameraRig.addFreeLook(freeLookDelta.dx, freeLookDelta.dy);
+    }
+    cameraRig.update(
+      dt,
+      elapsed,
+      flight,
+      flight.isBoosting,
+      settings.fov,
+      warpState,
+      hyperState,
+      useMouseAim ? mouseAim.aimQuat : null
+    );
+    // Sync camera world matrix before projecting 3D HUD markers so overlays have zero frame lag
+    camera.updateMatrixWorld();
+
+    // Update Flight HUD telemetry, 3D radar, Object Inspector overlay & active steering HUD
     const visualThrottle = Math.max(flight.throttleNorm, warpState.throttleBoost, hyperState.throttleBoost);
     // Plumes stay restrained at cruise and flare toward full throttle / warp (audio uses the raw lever)
     const plumeLevel = enginePlumeLevel(visualThrottle);
     flightHud.update({ flight, warpState, hyperState, hyperspeed, avoidState, environment, sector: currentSector });
     objectInspector.update({ camera, environment, sector: currentSector, shipPosition: flight.position });
 
-    const aim = inputManager.getMouseAim();
-    const rx = aim ? aim.x * RETICLE_AIM_RADIUS_PX : flight.smoothSteerX * 26;
-    const ry = aim ? -aim.y * RETICLE_AIM_RADIUS_PX : -flight.smoothSteerY * 22;
     const rScale = 1.0 + Math.max(flight.boostFactor, warpState.active || hyperState.active ? 1 : 0) * 0.16;
-    captureHintEl.classList.toggle('visible', !isMobile && !aim && !pauseMenu.isOpen() && !levelEditor.isOpen());
-    flightReticleEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${rScale})`;
+    const hideReticles = rawInput.freeLook;
+
+    captureHintEl.classList.toggle(
+      'visible',
+      !isMobile && !rawInput.pointerLocked && !pauseMenu.isOpen() && !levelEditor.isOpen()
+    );
+
+    if (useVJoy) {
+      const vhud = virtualJoystick.projectHud(window.innerWidth, window.innerHeight);
+
+      // Fixed center deadzone ring (lights up cleanly when cursor rests inside neutral zone)
+      flightVjoyCenterEl.classList.toggle('free-look', hideReticles);
+      flightVjoyCenterEl.classList.toggle('is-neutral', vhud.inDeadzone);
+      flightVjoyCenterEl.style.transform = `translate3d(${vhud.centerX.toFixed(1)}px, ${vhud.centerY.toFixed(1)}px, 0)`;
+
+      // Zero-lag moving 4-tick cursor
+      flightReticleEl.classList.toggle('free-look', hideReticles);
+      flightReticleEl.classList.toggle('is-neutral', vhud.inDeadzone);
+      flightReticleEl.style.transform = `translate3d(${vhud.cursorX.toFixed(1)}px, ${vhud.cursorY.toFixed(1)}px, 0) scale(${rScale.toFixed(3)})`;
+
+      // Hide Model 1 boresight diamond in VJoy mode
+      flightBoresightEl.classList.add('free-look');
+
+      // Hairline vector tether from deadzone ring edge → cursor while actively turning
+      flightAimTetherEl.classList.toggle('free-look', hideReticles);
+      const dx = vhud.cursorX - vhud.centerX;
+      const dy = vhud.cursorY - vhud.centerY;
+      const dist = Math.hypot(dx, dy);
+      if (!hideReticles && !vhud.inDeadzone && dist > vhud.deadzoneRadiusPx + 6) {
+        const angle = Math.atan2(dy, dx);
+        const startPad = vhud.deadzoneRadiusPx;
+        const endPad = 14;
+        const lineLen = Math.max(0, dist - startPad - endPad);
+        const sx = vhud.centerX + Math.cos(angle) * startPad;
+        const sy = vhud.centerY + Math.sin(angle) * startPad;
+        const tetherAlpha = 0.2 + THREE.MathUtils.clamp((vhud.magnitude - 0.14) / 0.86, 0, 1) * 0.36;
+        flightAimTetherEl.style.width = `${lineLen.toFixed(1)}px`;
+        flightAimTetherEl.style.opacity = tetherAlpha.toFixed(3);
+        flightAimTetherEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) rotate(${angle.toFixed(4)}rad)`;
+      } else {
+        flightAimTetherEl.style.opacity = '0';
+      }
+    } else if (useMouseAim) {
+      const hudProj = mouseAim.projectHud(camera, flight, window.innerWidth, window.innerHeight);
+
+      // Hide Model 2 deadzone ring in World-Space Aim mode
+      flightVjoyCenterEl.classList.add('free-look');
+      flightReticleEl.classList.remove('is-neutral');
+
+      // 1. Aim Crosshair (where you're pointing in world space)
+      flightReticleEl.classList.toggle('free-look', hideReticles);
+      flightReticleEl.style.transform = `translate3d(${hudProj.aimX.toFixed(1)}px, ${hudProj.aimY.toFixed(1)}px, 0) scale(${rScale.toFixed(3)})`;
+
+      // 2. Ship Boresight Pip (where the ship's nose is actually pointing)
+      const showBoresight = !hideReticles && hudProj.noseVisible;
+      const sepDx = hudProj.aimX - hudProj.noseX;
+      const sepDy = hudProj.aimY - hudProj.noseY;
+      const sepDist = Math.hypot(sepDx, sepDy);
+      flightBoresightEl.classList.toggle('free-look', !showBoresight);
+      flightBoresightEl.classList.toggle('is-aligned', sepDist < 6);
+      if (showBoresight) {
+        flightBoresightEl.style.transform = `translate3d(${hudProj.noseX.toFixed(1)}px, ${hudProj.noseY.toFixed(1)}px, 0)`;
+      }
+
+      // 3. Subtle Vector Tether connecting boresight → aim cursor while turning
+      flightAimTetherEl.classList.toggle('free-look', !showBoresight);
+      if (showBoresight && sepDist > 18) {
+        const angle = Math.atan2(sepDy, sepDx);
+        const startPad = 9;
+        const endPad = 15;
+        const lineLen = Math.max(0, sepDist - startPad - endPad);
+        const sx = hudProj.noseX + Math.cos(angle) * startPad;
+        const sy = hudProj.noseY + Math.sin(angle) * startPad;
+        const tetherAlpha = THREE.MathUtils.clamp((sepDist - 18) / 36, 0, 1) * 0.42;
+        flightAimTetherEl.style.width = `${lineLen.toFixed(1)}px`;
+        flightAimTetherEl.style.opacity = tetherAlpha.toFixed(3);
+        flightAimTetherEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) rotate(${angle.toFixed(4)}rad)`;
+      } else {
+        flightAimTetherEl.style.opacity = '0';
+      }
+    } else {
+      // Unlocked desktop, keyboard-arrow override, or mobile touch steering
+      const cx = window.innerWidth * 0.5 + flight.smoothSteerX * 26;
+      const cy = window.innerHeight * 0.46 - flight.smoothSteerY * 22;
+      flightVjoyCenterEl.classList.add('free-look');
+      flightBoresightEl.classList.add('free-look');
+      flightAimTetherEl.style.opacity = '0';
+      flightReticleEl.classList.toggle('free-look', hideReticles);
+      flightReticleEl.classList.remove('is-neutral');
+      flightReticleEl.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) scale(${rScale.toFixed(3)})`;
+    }
 
     // Sync ship transform, engine plumes, and ribbon contrails
     activeShip.group.position.copy(flight.position);

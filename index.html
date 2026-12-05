@@ -160,7 +160,16 @@
         </button>
       </div>
 
-      <!-- Subtle floating reticle -->
+      <!-- Flight steering HUD: deadzone center ring (VJoy), ship boresight (Mouse Aim), tether & cursor -->
+      <div id="flight-aim-tether" class="flight-aim-tether" aria-hidden="true"></div>
+      <div id="flight-vjoy-center" class="flight-vjoy-center" aria-hidden="true">
+        <div class="vjoy-ring"></div>
+        <div class="vjoy-dot"></div>
+      </div>
+      <div id="flight-boresight" class="flight-boresight" aria-hidden="true">
+        <div class="boresight-diamond"></div>
+        <div class="boresight-dot"></div>
+      </div>
       <div id="flight-reticle" class="flight-reticle" aria-hidden="true">
         <div class="reticle-ring"></div>
         <div class="reticle-dot"></div>
@@ -324,6 +333,13 @@
         <div class="settings-body">
           <div class="settings-section">
             <h3 class="settings-section-title">Flight &amp; Camera</h3>
+            <label class="setting-row">
+              <span>Mouse Steering</span>
+              <select id="set-steering">
+                <option value="vjoy">Virtual Joystick (Tethered)</option>
+                <option value="mouseAim">World-Space Aim (Follow Cursor)</option>
+              </select>
+            </label>
             <label class="setting-row">
               <span>Invert Pitch</span>
               <input id="set-invert-y" type="checkbox" />

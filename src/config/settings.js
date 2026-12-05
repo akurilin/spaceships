@@ -77,6 +77,7 @@ export const DEFAULT_SETTINGS = {
   map: MAPS[0].id,
   ship: SHIP_ROSTER[0].id,
   // Gameplay / Controls
+  steeringMode: 'vjoy', // 'vjoy' (Virtual Joystick) | 'mouseAim' (World-Space Aim)
   invertY: false,
   sensitivity: 1.0,
   fov: 58,
@@ -213,6 +214,16 @@ export function parseSettingsFromUrl(search = window.location.search) {
     settings.ship = resolved === 'all' ? SHIP_ROSTER[0].id : resolved;
   }
 
+  const rawSteering = get('steering', 'steeringMode', 'steer', 'mouseMode');
+  if (rawSteering != null) {
+    const s = rawSteering.trim().toLowerCase();
+    if (['vjoy', 'joystick', 'virtual', 'tether', 'tethered', '2'].includes(s)) {
+      settings.steeringMode = 'vjoy';
+    } else if (['mouseaim', 'aim', 'world', 'cursor', 'follow', '1'].includes(s)) {
+      settings.steeringMode = 'mouseAim';
+    }
+  }
+
   settings.invertY = parseBool(get('invertY', 'invertPitch', 'invert'), DEFAULT_SETTINGS.invertY);
   settings.sensitivity = parseNumber(get('sensitivity', 'sens', 'mouseSens'), DEFAULT_SETTINGS.sensitivity, 0.3, 3.0);
   settings.fov = parseNumber(get('fov'), DEFAULT_SETTINGS.fov, 40, 95);
@@ -318,6 +329,7 @@ export function buildUrlFromSettings(settings, { includeCamera = null, includeLo
     params.set('ship', settings.ship);
   }
 
+  if (settings.steeringMode !== DEFAULT_SETTINGS.steeringMode) params.set('steering', settings.steeringMode);
   if (settings.invertY !== DEFAULT_SETTINGS.invertY) params.set('invertY', settings.invertY ? '1' : '0');
   if (Math.abs(settings.sensitivity - DEFAULT_SETTINGS.sensitivity) > 0.01) {
     params.set('sensitivity', Number(settings.sensitivity).toFixed(2).replace(/\.?0+$/, ''));

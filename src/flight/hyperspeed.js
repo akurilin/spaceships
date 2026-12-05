@@ -119,6 +119,8 @@ export class HyperspeedDrive {
     this._quat = new THREE.Quaternion();
     this._negZ = new THREE.Vector3(0, 0, -1);
     this._closingOnNearest = false;
+    this._wellBodyName = '';
+    this._approachBodyName = '';
 
     // Reused every frame (read by main.js / cameraRig.js)
     this.state = {
@@ -128,6 +130,7 @@ export class HyperspeedDrive {
       level: 0, // 0..1 actual hyperspeed (governor included), cube-root scale like spool
       extraSpeed: 0,
       governed: false, // speed is being held back by a body ahead (approach / arrival)
+      governedBodyName: '', // name of the planet/moon whose gravity well is slowing us
       cruise: 0, // 0..1 interplanetary cruise VFX tier (see CRUISE_VFX_*)
       fovKick: 0,
       shake: 0,
@@ -169,6 +172,7 @@ export class HyperspeedDrive {
     s.level = 0;
     s.extraSpeed = 0;
     s.governed = false;
+    s.governedBodyName = '';
     s.cruise = 0;
     s.fovKick = 0;
     s.shake = 0;
@@ -240,17 +244,23 @@ export class HyperspeedDrive {
     const wellExtra = this._wellCap(flight.position, bodies, baseExtra);
     let extra = wellExtra * this.spool * this.spool * this.spool;
     let governed = false;
+    let governedBodyName = '';
     if (extra > 0) {
       const cap = this._approachCap(flight.position, bodies);
       if (cap < extra) {
         extra = cap;
         governed = true;
+        governedBodyName = this._approachBodyName;
       }
-      // Also call it "approach" while the well itself is braking us toward the body ahead
-      governed = governed || this._closingOnNearest;
+      // Also call it "approach" while the gravity well itself is braking us toward the body ahead
+      if (!governed && this._closingOnNearest) {
+        governed = true;
+        governedBodyName = this._wellBodyName;
+      }
     }
     s.extraSpeed = extra;
     s.governed = governed && this.spool > 0.25;
+    s.governedBodyName = s.governed ? governedBodyName : '';
     s.delta.copy(this._forward).multiplyScalar(extra * dt);
     flight.position.add(s.delta);
 
@@ -320,10 +330,16 @@ export class HyperspeedDrive {
       }
     }
     this._closingOnNearest = false;
+    this._wellBodyName = '';
     if (!nearestBody) return baseExtra;
+    const rawWellSpeed = HYPERSPEED_WELL_RATE * Math.max(0, nearest);
     this._toBody.subVectors(nearestBody.group.position, pos).normalize();
-    this._closingOnNearest = this._forward.dot(this._toBody) > CLOSING_DOT_THRESHOLD;
-    return THREE.MathUtils.clamp(HYPERSPEED_WELL_RATE * Math.max(0, nearest), baseExtra, HYPERSPEED_MAX_SPEED);
+    // Only report gravity-well braking once the well actually caps speed below max interplanetary cruise
+    if (rawWellSpeed < HYPERSPEED_MAX_SPEED && this._forward.dot(this._toBody) > CLOSING_DOT_THRESHOLD) {
+      this._closingOnNearest = true;
+      this._wellBodyName = nearestBody.spec?.name || (nearestBody.spec?.type === 'moon' ? 'Moon' : 'Planet');
+    }
+    return THREE.MathUtils.clamp(rawWellSpeed, baseExtra, HYPERSPEED_MAX_SPEED);
   }
 
   /**
@@ -332,6 +348,7 @@ export class HyperspeedDrive {
    */
   _approachCap(pos, bodies) {
     let cap = Infinity;
+    this._approachBodyName = '';
     for (let i = 0; i < bodies.length; i++) {
       const c = bodies[i];
       this._toBody.subVectors(c.group.position, pos);
@@ -346,7 +363,11 @@ export class HyperspeedDrive {
       }
       const closing = this._forward.dot(this._toBody) / dist;
       if (closing <= 0) continue;
-      cap = Math.min(cap, surfaceDist / (HYPERSPEED_APPROACH_TIME * closing));
+      const bodyCap = surfaceDist / (HYPERSPEED_APPROACH_TIME * closing);
+      if (bodyCap < cap) {
+        cap = bodyCap;
+        this._approachBodyName = c.spec?.name || (c.spec?.type === 'moon' ? 'Moon' : 'Planet');
+      }
     }
     return cap;
   }

@@ -3,14 +3,75 @@
    Self-contained styles imported directly by src/ui/flightHud.js.
    ===================================================================== */
 
-/* Minimal open-center 4-tick crosshair reticle (replaces old circular ring) */
+/* Minimal open-center 4-tick world-space aim crosshair (zero transform transition for 0-lag feel) */
 .flight-hud .flight-reticle {
+  left: 0;
+  top: 0;
   width: 30px;
   height: 30px;
   margin-left: -15px;
   margin-top: -15px;
-  opacity: 0.72;
-  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.75));
+  opacity: 0.82;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.78));
+  transition: opacity 0.14s ease;
+  will-change: transform;
+}
+
+.flight-hud .flight-reticle.free-look,
+.flight-hud .flight-boresight.free-look,
+.flight-hud .flight-vjoy-center.free-look,
+.flight-hud .flight-aim-tether.free-look {
+  opacity: 0 !important;
+}
+
+.flight-hud .flight-reticle.is-neutral {
+  opacity: 0.56;
+}
+
+/* Fixed center deadzone ring for Virtual Joystick (Model 2): 45px diameter = exact 22.4px deadzone */
+.flight-hud .flight-vjoy-center {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 45px;
+  height: 45px;
+  margin-left: -22.5px;
+  margin-top: -22.5px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.85));
+  transition: opacity 0.14s ease;
+  will-change: transform;
+}
+
+.flight-hud .vjoy-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(240, 246, 252, 0.3);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.flight-hud .flight-vjoy-center.is-neutral .vjoy-ring {
+  border-color: rgba(240, 246, 252, 0.54);
+  box-shadow: 0 0 8px rgba(240, 246, 252, 0.16);
+}
+
+.flight-hud .vjoy-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(240, 246, 252, 0.45);
+  transition: background 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.flight-hud .flight-vjoy-center.is-neutral .vjoy-dot {
+  background: rgba(248, 252, 255, 0.96);
+  box-shadow: 0 0 6px rgba(240, 246, 252, 0.72);
+  transform: scale(1.15);
 }
 
 .flight-hud .reticle-ring {
@@ -19,14 +80,75 @@
   border-radius: 0;
   box-shadow: none;
   background:
-    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 50% 0 / 1px 8px no-repeat,
-    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 50% 100% / 1px 8px no-repeat,
-    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 0 50% / 8px 1px no-repeat,
-    linear-gradient(rgba(240, 246, 252, 0.85), rgba(240, 246, 252, 0.85)) 100% 50% / 8px 1px no-repeat;
+    linear-gradient(rgba(240, 246, 252, 0.88), rgba(240, 246, 252, 0.88)) 50% 0 / 1px 7px no-repeat,
+    linear-gradient(rgba(240, 246, 252, 0.88), rgba(240, 246, 252, 0.88)) 50% 100% / 1px 7px no-repeat,
+    linear-gradient(rgba(240, 246, 252, 0.88), rgba(240, 246, 252, 0.88)) 0 50% / 7px 1px no-repeat,
+    linear-gradient(rgba(240, 246, 252, 0.88), rgba(240, 246, 252, 0.88)) 100% 50% / 7px 1px no-repeat;
 }
 
 .flight-hud .reticle-dot {
-  display: none;
+  display: block;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: rgba(240, 246, 252, 0.72);
+}
+
+/* Ship true nose / boresight marker (glides smoothly into the center of the aim crosshair) */
+.flight-hud .flight-boresight {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.62;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8));
+  transition: opacity 0.14s ease;
+  will-change: transform;
+}
+
+.flight-hud .flight-boresight.is-aligned {
+  opacity: 0.36;
+}
+
+.flight-hud .boresight-diamond {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 1px solid rgba(240, 246, 252, 0.86);
+  transform: rotate(45deg);
+}
+
+.flight-hud .boresight-dot {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: rgba(240, 246, 252, 0.92);
+}
+
+/* Hairline vector tether connecting ship boresight to aim crosshair during turns */
+.flight-hud .flight-aim-tether {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 1px;
+  margin-top: -0.5px;
+  transform-origin: 0 50%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(240, 246, 252, 0.12) 0%,
+    rgba(240, 246, 252, 0.52) 100%
+  );
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+  will-change: transform, width, opacity;
 }
 
 /* Whisper-quiet pointer capture prompt sitting cleanly above the radar */
@@ -73,7 +195,7 @@
 }
 
 .fhud-layer[data-state='governor'] {
-  --fhud-active: #f0a45d;
+  --fhud-active: #eef6ff;
 }
 
 /* Interplanetary cruise: violet-white, matching the hyperspace tunnel VFX */
@@ -348,7 +470,8 @@
 }
 
 .fhud-layer[data-state='governor'] .fhud-status-line {
-  color: #f0a45d;
+  color: rgba(240, 247, 255, 0.92);
+  animation: fhud-blink 0.9s ease-in-out infinite alternate;
 }
 
 .fhud-layer[data-state='hyperwarp'] .fhud-status-line {
@@ -421,8 +544,14 @@
   overflow: visible;
 }
 
+.fhud-avoidance-alert[data-tone='danger'] .fhud-icon-orbital,
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-icon-danger {
+  display: none;
+}
+
 .fhud-avoidance-icon path,
-.fhud-avoidance-icon line {
+.fhud-avoidance-icon line,
+.fhud-icon-orbital circle {
   fill: none;
   stroke: #ff564e;
   stroke-width: 1.35;
@@ -430,8 +559,59 @@
   stroke-linejoin: round;
 }
 
-.fhud-avoidance-icon circle {
+.fhud-icon-danger circle {
   fill: #ff564e;
+}
+
+/* White tone: Orbital Gravity Well / Warp Deceleration */
+.fhud-avoidance-alert[data-tone='orbital'].is-active {
+  animation: fhud-orbital-pulse 1.2s ease-in-out infinite alternate;
+}
+
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-avoidance-rule {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(232, 242, 252, 0.28) 14%,
+    rgba(246, 250, 255, 0.85) 50%,
+    rgba(232, 242, 252, 0.28) 86%,
+    transparent 100%
+  );
+}
+
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-icon-orbital {
+  width: 14px;
+  height: 14px;
+}
+
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-icon-orbital circle,
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-icon-orbital line {
+  stroke: rgba(244, 249, 255, 0.94);
+}
+
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-avoidance-title {
+  color: rgba(246, 250, 255, 0.96);
+  text-shadow:
+    0 0 12px rgba(220, 236, 255, 0.55),
+    0 1px 3px rgba(0, 0, 0, 0.96);
+}
+
+.fhud-avoidance-alert[data-tone='orbital'] .fhud-avoidance-sub {
+  color: rgba(226, 236, 248, 0.78);
+  text-shadow:
+    0 0 8px rgba(210, 230, 255, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.98);
+}
+
+@keyframes fhud-orbital-pulse {
+  from {
+    opacity: 0.62;
+    filter: drop-shadow(0 0 4px rgba(224, 238, 255, 0.22)) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.92));
+  }
+  to {
+    opacity: 1;
+    filter: drop-shadow(0 0 12px rgba(236, 246, 255, 0.62)) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.92));
+  }
 }
 
 .fhud-avoidance-title {
