@@ -1,5 +1,5 @@
 /* =====================================================================
-   2D LEVEL EDITOR — Star Chart (System View) & Site Blueprint (2D Grid)
+   LEVEL EDITOR — 2D System Star Chart + Unreal-style 3D Site Viewport
    Dark gothic cartography aesthetic matching DRIFT's HUD & pause menu.
    ===================================================================== */
 
@@ -38,7 +38,8 @@
   background: transparent;
 }
 
-.le-root.is-peek .le-canvas {
+.le-root.is-peek .le-canvas,
+.le-root.is-peek .le-3d-canvas {
   opacity: 0.72;
 }
 
@@ -264,20 +265,306 @@
   cursor: pointer;
 }
 
-/* Floating canvas HUD controls */
-.le-stage-overlay-tl {
+/* Floating canvas HUD controls — single flex-wrap bar so left & right groups never overlap */
+.le-stage-toolbar {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: 10px;
+  left: 10px;
+  right: 10px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.le-stage-toolbar-left,
+.le-stage-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
   pointer-events: none;
 }
 
-.le-stage-overlay-tl > * {
+.le-stage-toolbar-left > *,
+.le-stage-toolbar-right > * {
   pointer-events: auto;
+}
+
+.le-ctrl-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.le-seg-group {
+  display: inline-flex;
+  align-items: center;
+}
+
+.le-seg-group .le-btn {
+  margin-left: -1px;
+}
+
+.le-seg-group .le-btn:first-child {
+  margin-left: 0;
+}
+
+.le-speed-pill {
+  padding: 4px 7px;
+  min-width: 56px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ======================== 3D SITE VIEWPORT ======================== */
+.le-3d-wrap {
+  position: absolute;
+  inset: 0;
+  display: none;
+  overflow: hidden;
+}
+
+.le-3d-wrap.is-active {
+  display: block;
+}
+
+.le-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: default;
+}
+
+.le-3d-canvas.is-orbiting {
+  cursor: grabbing;
+}
+
+.le-3d-canvas.is-flying {
+  cursor: crosshair;
+}
+
+.le-3d-canvas.is-panning {
+  cursor: move;
+}
+
+.le-3d-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+}
+
+.le-3d-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translate3d(-9999px, -9999px, 0);
+  margin-left: 10px;
+  margin-top: -9px;
+  padding: 2px 5px;
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--lbl-color, #e4dccb);
+  background: rgba(7, 11, 17, 0.76);
+  border: 1px solid rgba(217, 209, 193, 0.14);
+  border-left: 2px solid var(--lbl-color, #c9a35f);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.le-3d-label.is-selected {
+  color: #ffffff;
+  background: rgba(24, 32, 46, 0.92);
+  border-color: rgba(246, 193, 92, 0.85);
+  border-left-color: #f6c15c;
+  box-shadow: 0 0 10px rgba(246, 193, 92, 0.25);
+  z-index: 2;
+}
+
+.le-3d-triad {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 84px;
+  height: 84px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ======================== LEFT ASSET COLLECTION PALETTE ======================== */
+.le-palette {
+  width: 222px;
+  flex-shrink: 0;
+  background: rgba(8, 11, 17, 0.96);
+  border-right: 1px solid rgba(217, 209, 193, 0.14);
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.le-palette.is-visible {
+  display: flex;
+}
+
+.le-palette-head {
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid rgba(217, 209, 193, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.le-palette-search {
+  font-size: 10px;
+  padding: 4px 7px;
+}
+
+.le-palette-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.le-palette-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.le-palette-group-title {
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(201, 163, 95, 0.85);
+  padding-bottom: 2px;
+  border-bottom: 1px solid rgba(217, 209, 193, 0.08);
+}
+
+.le-palette-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.le-asset-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  background: rgba(15, 21, 31, 0.8);
+  border: 1px solid rgba(217, 209, 193, 0.13);
+  cursor: grab;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.1s ease;
+}
+
+.le-asset-card:hover {
+  border-color: rgba(201, 163, 95, 0.58);
+  background: rgba(24, 33, 47, 0.92);
+}
+
+.le-asset-card.is-dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+.le-asset-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  background: rgba(8, 12, 18, 0.85);
+  border: 1px solid rgba(217, 209, 193, 0.18);
+}
+
+.le-asset-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.le-asset-name {
+  font-size: 9.5px;
+  color: #efe8d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.le-asset-sub {
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(217, 209, 193, 0.52);
+}
+
+.le-palette-empty {
+  font-size: 9.5px;
+  color: rgba(217, 209, 193, 0.45);
+  padding: 10px 4px;
+  text-align: center;
+}
+
+/* Scene Outliner inside Right Inspector */
+.le-outliner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.le-outliner-row {
+  appearance: none;
+  width: 100%;
+  border: 1px solid rgba(217, 209, 193, 0.1);
+  background: rgba(14, 20, 29, 0.72);
+  color: #dfd8c8;
+  font-family: inherit;
+  font-size: 9.5px;
+  padding: 4px 7px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.le-outliner-row:hover {
+  border-color: rgba(201, 163, 95, 0.5);
+  background: rgba(24, 33, 46, 0.9);
+  color: #ffffff;
+}
+
+.le-outliner-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.le-outliner-tag {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: rgba(217, 209, 193, 0.48);
+  flex-shrink: 0;
 }
 
 .le-pill {
@@ -343,11 +630,12 @@
 .le-stage-overlay-bl {
   position: absolute;
   bottom: 10px;
-  left: 12px;
+  left: 10px;
   display: flex;
   align-items: center;
   gap: 8px;
   pointer-events: none;
+  z-index: 6;
 }
 
 .le-hint {

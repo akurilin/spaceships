@@ -564,14 +564,21 @@ function teleportToSite(siteOrId, { announce = true } = {}) {
 
 const levelEditor = createLevelEditor({
   getMap: () => currentSector,
-  getEnvironment: () => environment,
-  getShipPose: () => {
-    if (appMode !== 'flight') return null;
+  getShipMapPose: () => {
+    if (appMode !== 'flight' || !environment) return null;
     _shipFwdTmp.set(0, 0, -1).applyQuaternion(flight.quaternion);
-    return { position: flight.position, forward: _shipFwdTmp };
+    const off = environment.worldOriginOffset;
+    return {
+      pos: [
+        flight.position.x - (off ? off.x : 0),
+        flight.position.y - (off ? off.y : 0),
+        flight.position.z - (off ? off.z : 0)
+      ],
+      forward: [_shipFwdTmp.x, _shipFwdTmp.y, _shipFwdTmp.z]
+    };
   },
   onMapChange: ({ kind, map }) => {
-    if (!environment || appMode !== 'flight') return;
+    if (!environment || loadedEnvironmentSectorId !== map.id) return;
     if (kind === 'sun') {
       if (skybox) skybox.applySector(map);
       lightingRig.applySector(map);
@@ -583,25 +590,30 @@ const levelEditor = createLevelEditor({
     } else {
       environment.rebuildSiteGeometry(map, { rebuildNebula: kind !== 'object' });
     }
-    environment.update(0.001, flight.position);
-    lightingRig.update(0.001, flight.position, environment);
-    if (skybox) skybox.update(0.001, camera.position);
+    if (appMode === 'flight') {
+      environment.update(0.001, flight.position);
+      lightingRig.update(0.001, flight.position, environment);
+      if (skybox) skybox.update(0.001, camera.position);
+    }
   },
-  onTeleportToSite: (site) => teleportToSite(site, { announce: false }),
+  onPlaySite: async (site) => {
+    if (appMode !== 'flight') {
+      await enterFlight({ syncUrl: true, captureMouse: false, announce: false });
+    }
+    teleportToSite(site, { announce: true });
+    if (!isMobile) inputManager.requestMouseCapture();
+  },
   onClose: () => {
     syncHudVisibility();
     clock.getDelta();
   }
 });
 
-async function openLevelEditor(initialSiteId = null) {
+function openLevelEditor(initialSiteId = null) {
   pauseMenu.close();
   closeSettingsModal();
   closeDeveloperModal();
   releaseFlightPointerLock();
-  if (appMode !== 'flight') {
-    await enterFlight({ syncUrl: true, captureMouse: false, announce: false });
-  }
   levelEditor.open(initialSiteId);
   syncHudVisibility();
 }
@@ -1834,7 +1846,9 @@ mainMenu = createMainMenu({
   onSettings: openSettingsModal,
   onDeveloper: openDeveloperModal,
   isBlocked: () =>
-    !settingsModal.classList.contains('hidden') || !developerModal.classList.contains('hidden')
+    levelEditor.isOpen() ||
+    !settingsModal.classList.contains('hidden') ||
+    !developerModal.classList.contains('hidden')
 });
 
 devCloseBtn.addEventListener('click', closeDeveloperModal);
@@ -2042,14 +2056,13 @@ window.addEventListener('keydown', (e) => {
     !e.ctrlKey &&
     !e.metaKey &&
     !e.altKey &&
-    appMode === 'flight' &&
     !pauseMenu.isOpen() &&
     settingsModal.classList.contains('hidden') &&
     developerModal.classList.contains('hidden')
   ) {
     if (levelEditor.isOpen()) {
       levelEditor.close();
-    } else {
+    } else if (appMode === 'flight' || appMode === 'menu') {
       openLevelEditor();
     }
     return;
@@ -2127,6 +2140,10 @@ async function bootApp() {
     enterMenu({ syncUrl: false, fromBoot: true });
     await nextPaint();
     await loadingScreen.hide(120);
+    if (settings.editor) {
+      levelEditor.open(settings.site || null);
+      syncHudVisibility();
+    }
   }
 }
 
@@ -2237,11 +2254,13 @@ function animate() {
     if (appMode === 'flight' && !loadingScreen.visible && !isMenuPaused()) openPauseMenu();
     return;
   }
-  // Menu pause (Esc): simulation stands still, the same frame keeps rendering under the menu.
-  // Elapsed time is discarded so nothing jumps forward on resume.
+  // Menu pause (Esc) or Level Editor: simulation stands still.
+  // When the opaque Level Editor covers the viewport, skip the heavy gameplay render pipeline entirely.
   if (isMenuPaused() && !loadingScreen.visible) {
     clock.getDelta();
-    renderFrame();
+    if (!levelEditor.isOpen() || levelEditor.isPeeking()) {
+      renderFrame();
+    }
     return;
   }
   const dt = Math.min(clock.getDelta(), 0.05);

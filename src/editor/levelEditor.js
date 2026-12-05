@@ -6,8 +6,10 @@ import {
   serializeMapData,
   estimateHyperspeedSeconds
 } from '../config/mapSchema.js';
-import { km, au, UNITS_PER_KM, UNITS_PER_AU, formatDistance } from '../config/units.js';
+import { km, au, UNITS_PER_KM, formatDistance } from '../config/units.js';
 import { DEBRIS_CATALOG } from '../world/debrisCatalog.js';
+import { createSiteViewport3D, ENTITY_COLORS } from './siteViewport3d.js';
+import { createAssetPalette } from './assetPalette.js';
 
 const TAU = Math.PI * 2;
 const DEG = 180 / Math.PI;
@@ -35,14 +37,13 @@ const SITE_ENTITY_COLLECTIONS = {
   cloud: 'volumetricClouds'
 };
 
-const ENTITY_COLORS = {
-  arrival: '#8cf4ff',
-  beacon: '#ffd266',
-  gate: '#54bcd1',
-  derelict: '#e89b5a',
-  debris: '#a7b8c6',
-  asteroid: '#9b8170',
-  cloud: '#e57ab0'
+// Priority order when merging deferred map change kinds
+const CHANGE_PRIORITY = {
+  object: 1,
+  site: 2,
+  sun: 3,
+  celestials: 4,
+  full: 5
 };
 
 function clamp(v, lo, hi) {
@@ -67,22 +68,15 @@ function dist3(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
-function shortDebrisLabel(id) {
-  if (!id) return 'debris';
-  return id
-    .split('-')
-    .slice(0, 2)
-    .join(' ');
-}
-
 /**
- * Creates the self-contained 2D Top-Down Level Editor overlay (System Map + Site Blueprint).
+ * Self-contained Level Editor module (2D System Star Chart + Unreal-style 3D Site Editor).
+ * Decoupled from gameplay runtime: communicates with the host strictly via data callbacks.
  */
 export function createLevelEditor({
   getMap,
-  getEnvironment,
-  getShipPose,
+  getShipMapPose: getShipMapPoseProp,
   onMapChange,
+  onPlaySite,
   onTeleportToSite,
   onClose
 } = {}) {
@@ -90,53 +84,76 @@ export function createLevelEditor({
   rootEl.className = 'le-root';
   rootEl.setAttribute('role', 'dialog');
   rootEl.setAttribute('aria-modal', 'true');
-  rootEl.setAttribute('aria-label', '2D Level Editor');
+  rootEl.setAttribute('aria-label', 'Level Editor');
 
   rootEl.innerHTML = `
     <header class="le-topbar">
       <div class="le-topbar-left">
         <div class="le-brand">
-          <span class="le-brand-tag">CARTOGRAPHY</span>
+          <span class="le-brand-tag">EDITOR</span>
           <span class="le-map-title" data-le-map-title>AURELIA ORBIT</span>
           <span class="le-dirty-dot" data-le-dirty title="Unsaved changes"></span>
         </div>
         <div class="le-tabs" data-le-tabs></div>
       </div>
       <div class="le-topbar-right">
-        <button class="le-btn" type="button" data-le-action="peek" title="Fade overlay to inspect live 3D scene behind editor">Peek 3D</button>
-        <button class="le-btn is-primary" type="button" data-le-action="warp" title="Instantly teleport your ship to the active site">Warp Here</button>
+        <button class="le-btn" type="button" data-le-action="peek" title="Fade editor backdrop to peek at the full rendered game scene">Peek 3D</button>
+        <button class="le-btn is-primary" type="button" data-le-action="play" title="Jump into full-rendered flight at this site">▶ Play Here</button>
         <button class="le-btn" type="button" data-le-action="copy" title="Copy clean map JSON to clipboard">Copy JSON</button>
-        ${import.meta.env.DEV ? '<button class="le-btn is-primary" type="button" data-le-action="save" title="Write map JSON directly to src/config/maps/">Save</button>' : ''}
+        ${import.meta.env.DEV ? '<button class="le-btn" type="button" data-le-action="save" title="Write map JSON directly to src/config/maps/">Save</button>' : ''}
         <button class="le-btn" type="button" data-le-action="close" title="Close Level Editor (M)">Close · M</button>
       </div>
     </header>
 
-    <div class="le-body">
+    <div class="le-body" data-le-body>
       <div class="le-stage">
         <div class="le-canvas-wrap" data-le-canvas-wrap>
           <canvas class="le-canvas" data-le-canvas></canvas>
-          <div class="le-stage-overlay-tl" data-le-stage-controls>
-            <div class="le-add-wrap" data-le-add-wrap>
-              <button class="le-btn is-primary le-btn-sm" type="button" data-le-action="toggle-add">+ Add Object ▾</button>
-              <div class="le-add-menu" data-le-add-menu>
-                <button class="le-add-item" type="button" data-le-add="debris"><span>Hero Debris</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.debris}"></span></button>
-                <button class="le-add-item" type="button" data-le-add="asteroid"><span>Hero Asteroid</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.asteroid}"></span></button>
-                <button class="le-add-item" type="button" data-le-add="gate"><span>Dead Ring Gate</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.gate}"></span></button>
-                <button class="le-add-item" type="button" data-le-add="derelict"><span>Derelict Station</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.derelict}"></span></button>
-                <button class="le-add-item" type="button" data-le-add="warpBeacon"><span>Warp Beacon</span><span class="le-add-swatch" style="background:#6ce4ff"></span></button>
-                <button class="le-add-item" type="button" data-le-add="beacon"><span>Story Beacon</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.beacon}"></span></button>
-                <button class="le-add-item" type="button" data-le-add="cloud"><span>Volumetric Cloud</span><span class="le-add-swatch" style="background:${ENTITY_COLORS.cloud}"></span></button>
+
+          <!-- Floating viewport top toolbar (flex-wraps cleanly on any width without overlap) -->
+          <div class="le-stage-toolbar">
+            <div class="le-stage-toolbar-left" data-le-stage-controls>
+              <!-- System Map controls -->
+              <div class="le-ctrl-group" data-le-sys-ctrls>
+                <button class="le-btn le-btn-sm" type="button" data-le-action="fit" title="Center & fit System Map">Fit View</button>
               </div>
+
+              <!-- 3D Site Editor Unreal-style controls -->
+              <div class="le-ctrl-group le-3d-ctrls" data-le-3d-ctrls style="display:none">
+                <div class="le-seg-group" role="group" aria-label="Transform Gizmo Mode">
+                  <button class="le-btn le-btn-sm is-active" type="button" data-le-gizmo="translate" title="Move Gizmo (W)">Move · W</button>
+                  <button class="le-btn le-btn-sm" type="button" data-le-gizmo="rotate" title="Rotate Gizmo (E)">Rotate · E</button>
+                  <button class="le-btn le-btn-sm" type="button" data-le-gizmo="scale" title="Scale Gizmo (R)">Scale · R</button>
+                </div>
+                <button class="le-btn le-btn-sm" type="button" data-le-action="toggle-space" data-le-space-btn title="Toggle World / Local gizmo axes (X)">World</button>
+                <button class="le-btn le-btn-sm" type="button" data-le-action="toggle-snap" data-le-snap-btn title="Toggle free placement vs 10u grid snap (G)">Free</button>
+                <div class="le-seg-group" role="group" aria-label="Camera Presets">
+                  <button class="le-btn le-btn-sm" type="button" data-le-cam="persp" title="3D Perspective view (1)">Persp</button>
+                  <button class="le-btn le-btn-sm" type="button" data-le-cam="top" title="Top-down view (2)">Top</button>
+                  <button class="le-btn le-btn-sm" type="button" data-le-cam="front" title="Front view (3)">Front</button>
+                  <button class="le-btn le-btn-sm" type="button" data-le-cam="side" title="Side view (4)">Side</button>
+                </div>
+                <button class="le-btn le-btn-sm" type="button" data-le-action="fit" title="Frame selected object or fit whole site (F)">Fit · F</button>
+              </div>
+
+              <span class="le-pill" data-le-coord-pill>RANGE 0 km</span>
             </div>
-            <button class="le-btn le-btn-sm" type="button" data-le-action="fit" title="Center & fit view">Fit View</button>
-            <span class="le-pill" data-le-coord-pill>XZ 0, 0</span>
+
+            <!-- Right 3D viewport options -->
+            <div class="le-stage-toolbar-right" data-le-3d-ctrls-tr style="display:none">
+              <div class="le-seg-group" title="Camera Fly Speed (or scroll while holding Right-Click)">
+                <button class="le-btn le-btn-sm" type="button" data-le-action="speed-down">−</button>
+                <span class="le-pill le-speed-pill" data-le-speed-pill>320 u/s</span>
+                <button class="le-btn le-btn-sm" type="button" data-le-action="speed-up">+</button>
+              </div>
+              <button class="le-btn le-btn-sm is-active" type="button" data-le-action="toggle-grid" data-le-grid-btn title="Toggle Y=0 reference plane & drop stems">Y=0 Plane</button>
+              <button class="le-btn le-btn-sm is-active" type="button" data-le-action="toggle-labels" data-le-labels-btn title="Toggle floating 3D object labels">Labels</button>
+            </div>
           </div>
+
           <div class="le-stage-overlay-bl">
-            <span class="le-hint" data-le-hint>Drag items to move · Drag empty space to pan · Scroll to zoom · Double-click site pin to edit</span>
+            <span class="le-hint" data-le-hint>Drag Sun, Planets or Site pins · Double-click Site pin to edit in 3D · Scroll zoom</span>
           </div>
-        </div>
-        <div class="le-elev-strip" data-le-elev-strip>
-          <canvas class="le-elev-canvas" data-le-elev-canvas></canvas>
         </div>
       </div>
 
@@ -152,41 +169,112 @@ export function createLevelEditor({
 
   document.body.appendChild(rootEl);
 
+  const bodyEl = rootEl.querySelector('[data-le-body]');
   const mapTitleEl = rootEl.querySelector('[data-le-map-title]');
   const dirtyDotEl = rootEl.querySelector('[data-le-dirty]');
   const tabsEl = rootEl.querySelector('[data-le-tabs]');
   const canvasWrapEl = rootEl.querySelector('[data-le-canvas-wrap]');
   const canvas = rootEl.querySelector('[data-le-canvas]');
   const ctx = canvas.getContext('2d');
-  const elevStripEl = rootEl.querySelector('[data-le-elev-strip]');
-  const elevCanvas = rootEl.querySelector('[data-le-elev-canvas]');
-  const elevCtx = elevCanvas.getContext('2d');
   const inspectorEl = rootEl.querySelector('[data-le-inspector]');
   const coordPillEl = rootEl.querySelector('[data-le-coord-pill]');
   const hintEl = rootEl.querySelector('[data-le-hint]');
-  const addWrapEl = rootEl.querySelector('[data-le-add-wrap]');
-  const addMenuEl = rootEl.querySelector('[data-le-add-menu]');
+  const sysCtrlsEl = rootEl.querySelector('[data-le-sys-ctrls]');
+  const ctrls3dEl = rootEl.querySelector('[data-le-3d-ctrls]');
+  const ctrls3dTrEl = rootEl.querySelector('[data-le-3d-ctrls-tr]');
+  const spaceBtnEl = rootEl.querySelector('[data-le-space-btn]');
+  const snapBtnEl = rootEl.querySelector('[data-le-snap-btn]');
+  const speedPillEl = rootEl.querySelector('[data-le-speed-pill]');
+  const gridBtnEl = rootEl.querySelector('[data-le-grid-btn]');
+  const labelsBtnEl = rootEl.querySelector('[data-le-labels-btn]');
   const modeLabelEl = rootEl.querySelector('[data-le-mode-label]');
   const statusEl = rootEl.querySelector('[data-le-status]');
   const peekBtn = rootEl.querySelector('[data-le-action="peek"]');
 
   let open = false;
   let peek = false;
+  let show3DGrid = true;
+  let show3DLabels = true;
   const unsaved = new WeakMap();
   let viewMode = 'system'; // 'system' | 'site'
   let activeSiteId = null;
-  let selection = null; // { kind: 'sun' | 'celestial' | 'site' | 'arrival' | 'gate' | 'derelict' | 'debris' | 'asteroid' | 'beacon' | 'cloud', id?, index? }
+  let selection = null;
   let statusTimer = null;
 
-  // 2D camera state for each mode
-  const sysView = { panX: 0, panY: 0, zoom: 1.0 };
-  const siteView = { cx: 0, cz: -260, pxPerUnit: 0.72 };
+  // Deferred sync: while opaque in editor, avoid rebuilding the heavy full-rendered game scene
+  // on every tweak; flush cleanly once when closing, playing, or enabling Peek 3D!
+  let pendingSync = null; // { kind, map } | null
 
-  // Hitboxes computed on each draw frame for crisp selection/dragging
+  // 2D camera state for System Map
+  const sysView = { panX: 0, panY: 0, zoom: 1.0 };
   let hitItems = [];
-  let elevHitItems = [];
   let dragState = null;
-  let elevDragState = null;
+
+  // Lazy-created lightweight 3D Site Viewport
+  let viewport3d = null;
+
+  // Left Drag-and-Drop Asset Collection Palette
+  const palette = createAssetPalette({
+    container: bodyEl,
+    onQuickPlace: (payload) => {
+      if (viewMode !== 'site') return;
+      const pos = viewport3d ? viewport3d.getPlacementPointOnGround() : [0, 0, -180];
+      spawnAssetAt(payload, pos);
+    }
+  });
+
+  function ensureViewport3D() {
+    if (viewport3d) return viewport3d;
+    viewport3d = createSiteViewport3D({
+      container: canvasWrapEl,
+      onSelect: (hit) => {
+        selection = hit;
+        viewport3d.applySelection(selection);
+        renderInspector();
+        if (hit) {
+          const site = getActiveSite(getMap?.());
+          const ent = getSelectedSiteEntity(site);
+          const p = ent?.pos || ent?.center;
+          if (p) coordPillEl.textContent = `XYZ ${Math.round(p[0])}, ${Math.round(p[1])}, ${Math.round(p[2])}`;
+        }
+      },
+      onTransformInput: (sel) => {
+        markDirty();
+        queueMapSync(sel?.kind === 'cloud' ? 'site' : 'object');
+        syncInspectorNumbersLive();
+      },
+      onTransformCommit: (sel) => {
+        markDirty();
+        queueMapSync(sel?.kind === 'cloud' ? 'site' : 'object');
+        syncInspectorNumbersLive();
+      },
+      onDropAsset: (payload, pos) => {
+        spawnAssetAt(payload, pos);
+      },
+      onDeleteSelected: () => deleteSelected(),
+      onDuplicateSelected: () => duplicateSelected(),
+      onHoverCoord: (pos) => {
+        if (!pos) return;
+        coordPillEl.textContent = `XYZ ${Math.round(pos[0])}, ${Math.round(pos[1])}, ${Math.round(pos[2])}`;
+      },
+      onModeChange: ({ mode, space, snap }) => {
+        ctrls3dEl.querySelectorAll('[data-le-gizmo]').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.leGizmo === mode);
+        });
+        spaceBtnEl.textContent = space === 'local' ? 'Local' : 'World';
+        spaceBtnEl.classList.toggle('is-active', space === 'local');
+        snapBtnEl.textContent = snap ? 'Snap 10u' : 'Free';
+        snapBtnEl.classList.toggle('is-active', snap);
+      },
+      onSpeedChange: (spd) => {
+        speedPillEl.textContent = `${spd} u/s`;
+      }
+    });
+    viewport3d.setPeeking(peek);
+    viewport3d.setShowGrid(show3DGrid);
+    viewport3d.setShowLabels(show3DLabels);
+    return viewport3d;
+  }
 
   function setStatus(msg, isError = false) {
     statusEl.textContent = msg;
@@ -200,12 +288,14 @@ export function createLevelEditor({
   }
 
   function markDirty() {
-    unsaved.set(getMap(), Symbol());
+    const map = getMap?.();
+    if (!map) return;
+    unsaved.set(map, Symbol());
     dirtyDotEl.classList.add('is-dirty');
   }
 
   function getActiveSite(map) {
-    const sites = map.sites;
+    const sites = map?.sites || [];
     if (!sites.length) return null;
     const found = sites.find((s) => s.id === activeSiteId);
     if (found) return found;
@@ -213,22 +303,83 @@ export function createLevelEditor({
     return sites[0];
   }
 
-  /** Ship pose converted into true float64 Map Coordinates (accounting for floating origin!). */
   function getShipMapPose() {
-    const pose = getShipPose?.();
-    const env = getEnvironment?.();
-    if (!pose) return null;
-    const off = env?.worldOriginOffset;
-    const ox = off ? off.x : 0;
-    const oy = off ? off.y : 0;
-    const oz = off ? off.z : 0;
+    return getShipMapPoseProp?.() || null;
+  }
+
+  function getShipLocalPoseForSite(map, site) {
+    const shipPose = getShipMapPose();
+    if (!shipPose || !map || !site) return null;
+    const resolved = resolveMapAnchors(map);
+    const anchor = resolveSiteWorldAnchor(site, resolved.celestialsById);
     return {
-      pos: [pose.position.x - ox, pose.position.y - oy, pose.position.z - oz],
-      forward: pose.forward ? [pose.forward.x, pose.forward.y, pose.forward.z] : [0, 0, -1]
+      pos: [shipPose.pos[0] - anchor[0], shipPose.pos[1] - anchor[1], shipPose.pos[2] - anchor[2]],
+      forward: shipPose.forward
     };
   }
 
-  // ======================== COORDINATE TRANSFORMS ========================
+  function syncFirstSiteSpawn(map) {
+    const firstSite = map?.sites?.[0];
+    if (firstSite?.anchor?.type === 'origin' && firstSite.arrival?.pos) {
+      map.spawn = {
+        ...(map.spawn || {}),
+        position: [...firstSite.arrival.pos],
+        yaw: firstSite.arrival.yaw ?? 0,
+        pitch: firstSite.arrival.pitch ?? 0
+      };
+    }
+  }
+
+  function queueMapSync(kind = 'site') {
+    const map = getMap?.();
+    if (!map) return;
+    syncFirstSiteSpawn(map);
+
+    if (!pendingSync || pendingSync.map !== map) {
+      pendingSync = { kind, map };
+    } else if ((CHANGE_PRIORITY[kind] || 2) > (CHANGE_PRIORITY[pendingSync.kind] || 0)) {
+      pendingSync.kind = kind;
+    }
+
+    // Only push live into the full game renderer while peeking!
+    if (peek) {
+      flushMapSync();
+    }
+  }
+
+  function flushMapSync() {
+    if (!pendingSync) return;
+    const change = pendingSync;
+    pendingSync = null;
+    if (change.map === getMap?.()) {
+      onMapChange?.(change);
+    }
+  }
+
+  function notifyChange(kind = 'site', { rebuild3D = false, drag = null } = {}) {
+    markDirty();
+    const map = getMap?.();
+    if (map) syncFirstSiteSpawn(map);
+
+    if (drag) {
+      drag.change = { kind, map };
+    } else {
+      queueMapSync(kind);
+    }
+
+    if (viewMode === 'system') {
+      drawSystem();
+    } else if (viewport3d && map) {
+      const site = getActiveSite(map);
+      if (rebuild3D) {
+        viewport3d.syncScene(map, site, selection, getShipLocalPoseForSite(map, site));
+      } else {
+        viewport3d.syncEntityFromData(selection);
+      }
+    }
+  }
+
+  // ======================== COORDINATE TRANSFORMS (SYSTEM MAP 2D) ========================
   function getSysRadiusPx(w, h) {
     return Math.min(w, h) * 0.42 * sysView.zoom;
   }
@@ -252,92 +403,41 @@ export function createLevelEditor({
     const dist3d = Math.hypot(worldPos[0], worldPos[1], worldPos[2]);
     if (dist3d < 10) return { x: cx, y: cy };
     const r = sysDistToPx(dist3d, maxR);
-    const angle = Math.atan2(worldPos[2], worldPos[0]); // +X right, +Z down, -Z up (North)
+    const angle = Math.atan2(worldPos[2], worldPos[0]);
     const dirX = distXZ > 1e-4 ? Math.cos(angle) : 0;
     const dirY = distXZ > 1e-4 ? Math.sin(angle) : -1;
     return { x: cx + dirX * r, y: cy + dirY * r };
   }
 
-  function siteWorldToScreen(x, z, w, h) {
-    return {
-      x: w * 0.5 + (x - siteView.cx) * siteView.pxPerUnit,
-      y: h * 0.5 + (z - siteView.cz) * siteView.pxPerUnit
-    };
-  }
-
-  function siteScreenToWorld(sx, sy, w, h) {
-    return {
-      x: siteView.cx + (sx - w * 0.5) / siteView.pxPerUnit,
-      z: siteView.cz + (sy - h * 0.5) / siteView.pxPerUnit
-    };
-  }
-
   // ======================== FIT & VIEW SWITCHING ========================
   function fitCurrentView() {
-    const map = getMap?.();
-    if (!map) return;
     if (viewMode === 'system') {
       sysView.panX = 0;
       sysView.panY = 0;
       sysView.zoom = 1.0;
-      draw();
+      drawSystem();
       return;
     }
-
-    const site = getActiveSite(map);
-    if (!site) return;
-    const pts = [];
-    if (site.arrival?.pos) pts.push([site.arrival.pos[0], site.arrival.pos[2]]);
-    for (const key of Object.values(SITE_ENTITY_COLLECTIONS)) {
-      const list = site[key];
-      if (!Array.isArray(list)) continue;
-      for (const item of list) {
-        const p = item.pos || item.center;
-        if (!p) continue;
-        if (key === 'volumetricClouds' && item.halfSize) {
-          pts.push([p[0] - item.halfSize[0] * 0.65, p[2] - item.halfSize[2] * 0.65]);
-          pts.push([p[0] + item.halfSize[0] * 0.65, p[2] + item.halfSize[2] * 0.65]);
-        } else {
-          pts.push([p[0], p[2]]);
-        }
-      }
-    }
-    if (pts.length === 0) {
-      siteView.cx = 0;
-      siteView.cz = -220;
-      siteView.pxPerUnit = 0.7;
-      draw();
-      return;
-    }
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const [x, z] of pts) {
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
-    }
-    const spanX = Math.max(260, maxX - minX);
-    const spanZ = Math.max(260, maxZ - minZ);
-    const rect = canvasWrapEl.getBoundingClientRect();
-    const w = Math.max(300, rect.width);
-    const h = Math.max(200, rect.height);
-    siteView.cx = (minX + maxX) * 0.5;
-    siteView.cz = (minZ + maxZ) * 0.5;
-    siteView.pxPerUnit = clamp(Math.min((w * 0.72) / spanX, (h * 0.72) / spanZ), 0.04, 3.5);
-    draw();
+    viewport3d?.fitSiteView(false);
   }
 
   function switchToSystem() {
     viewMode = 'system';
     selection = null;
-    addWrapEl.style.display = 'none';
-    elevStripEl.classList.remove('is-visible');
+    canvas.style.display = '';
+    sysCtrlsEl.style.display = '';
+    ctrls3dEl.style.display = 'none';
+    ctrls3dTrEl.style.display = 'none';
+    palette.setVisible(false);
+    viewport3d?.setActive(false);
+
     modeLabelEl.textContent = 'SYSTEM MAP';
-    hintEl.textContent = 'Drag Sun, Planets or Site pins · Double-click Site pin to open Blueprint · Scroll zoom';
+    hintEl.textContent = 'Drag Sun, Planets or Site pins · Double-click Site pin to open 3D Editor · Scroll zoom';
+    coordPillEl.textContent = 'SYSTEM CHART';
     renderTabs();
     renderInspector();
     resizeCanvases();
-    draw();
+    drawSystem();
   }
 
   function switchToSite(siteId) {
@@ -346,15 +446,27 @@ export function createLevelEditor({
     activeSiteId = siteId;
     viewMode = 'site';
     selection = null;
-    addWrapEl.style.display = '';
-    elevStripEl.classList.add('is-visible');
+
+    canvas.style.display = 'none';
+    sysCtrlsEl.style.display = 'none';
+    ctrls3dEl.style.display = '';
+    ctrls3dTrEl.style.display = '';
+    palette.setVisible(true);
+
     const site = getActiveSite(map);
-    modeLabelEl.textContent = `SITE // ${(site?.name || siteId).toUpperCase()}`;
-    hintEl.textContent = 'Drag objects on XZ grid · Drag bottom strip for Y height · Scroll zoom · Click empty to edit Site Story';
+    modeLabelEl.textContent = `3D SITE // ${(site?.name || siteId).toUpperCase()}`;
+    hintEl.textContent =
+      'RMB+WASD/QE Fly · LMB-drag Orbit · MMB/Shift-drag Pan · Scroll Zoom · W/E/R Move/Rot/Scale · F Focus · Drag assets from left';
+    coordPillEl.textContent = 'XYZ 0, 0, 0';
+
+    const vp = ensureViewport3D();
     renderTabs();
     renderInspector();
-    resizeCanvases();
-    fitCurrentView();
+
+    vp.setActive(true);
+    vp.syncScene(map, site, selection, getShipLocalPoseForSite(map, site));
+    vp.resize();
+    vp.fitSiteView(true);
   }
 
   // ======================== TABS BAR ========================
@@ -377,6 +489,10 @@ export function createLevelEditor({
 
   // ======================== CANVAS SIZING ========================
   function resizeCanvases() {
+    if (viewMode === 'site') {
+      viewport3d?.resize();
+      return;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvasWrapEl.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
@@ -384,17 +500,9 @@ export function createLevelEditor({
       canvas.height = Math.round(rect.height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
-    if (elevStripEl.classList.contains('is-visible')) {
-      const er = elevStripEl.getBoundingClientRect();
-      if (er.width > 0 && er.height > 0) {
-        elevCanvas.width = Math.round(er.width * dpr);
-        elevCanvas.height = Math.round(er.height * dpr);
-        elevCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-    }
   }
 
-  // ======================== DRAWING: SYSTEM VIEW ========================
+  // ======================== DRAWING: 2D SYSTEM MAP (PRESERVED AS-IS) ========================
   function drawSystemView(map, w, h) {
     hitItems = [];
     const cx = w * 0.5 + sysView.panX;
@@ -417,7 +525,6 @@ export function createLevelEditor({
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Parallel light-direction guide lines
     ctx.strokeStyle = 'rgba(255, 224, 150, 0.06)';
     ctx.lineWidth = 1;
     const perpX = -Math.sin(sunAngle);
@@ -456,7 +563,6 @@ export function createLevelEditor({
       ctx.fillText(ring.label, cx + 6, cy - r + 11);
     }
 
-    // Outer compass ring for Sun direction
     ctx.beginPath();
     ctx.arc(cx, cy, sunDist, 0, TAU);
     ctx.strokeStyle = 'rgba(255, 224, 150, 0.18)';
@@ -466,7 +572,7 @@ export function createLevelEditor({
     ctx.fillText('E (+X)', cx + sunDist + 8, cy + 3);
     ctx.restore();
 
-    // 3. Origin crosshair (0, 0, 0)
+    // 3. Origin crosshair
     ctx.save();
     ctx.strokeStyle = 'rgba(140, 244, 255, 0.45)';
     ctx.beginPath();
@@ -474,7 +580,7 @@ export function createLevelEditor({
     ctx.stroke();
     ctx.restore();
 
-    // 4. Compute screen positions of all celestials & sites
+    // 4. Screen positions of celestials & sites
     const celScreen = new Map();
     for (const c of resolved.celestials) {
       const pt = sysWorldToScreen(c.pos, w, h);
@@ -502,7 +608,7 @@ export function createLevelEditor({
       siteScreen.set(site.id, { ...entry, x: sx, y: sy });
     }
 
-    // 5. Story Beat connection arcs (1 → 2 → 3) with estimated Hyperspeed travel times
+    // 5. Story Beat connection arcs
     ctx.save();
     for (const entry of siteScreen.values()) {
       const nextId = entry.site.nextSiteId;
@@ -529,7 +635,6 @@ export function createLevelEditor({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Arrowhead near target
       const tEnd = 0.86;
       const ax = (1 - tEnd) * (1 - tEnd) * entry.x + 2 * (1 - tEnd) * tEnd * cpx + tEnd * tEnd * target.x;
       const ay = (1 - tEnd) * (1 - tEnd) * entry.y + 2 * (1 - tEnd) * tEnd * cpy + tEnd * tEnd * target.y;
@@ -544,7 +649,6 @@ export function createLevelEditor({
       ctx.fillStyle = '#e8c272';
       ctx.fill();
 
-      // Travel time + distance pill at curve midpoint
       const lx = 0.25 * entry.x + 0.5 * cpx + 0.25 * target.x;
       const ly = 0.25 * entry.y + 0.5 * cpy + 0.25 * target.y;
       const label = `${formatDistance(dUnits)} · ~${eta}s WARP`;
@@ -562,14 +666,13 @@ export function createLevelEditor({
     }
     ctx.restore();
 
-    // 6. Planets & Moons (with live sunlit/shadow terminator!)
+    // 6. Planets & Moons
     for (const c of celScreen.values()) {
       const isSel = selection?.kind === 'celestial' && selection.id === c.spec.id;
       const baseCol = c.spec.bands?.light || c.spec.baseColor || c.spec.atmoColor || '#7ab4d8';
       const shadowCol = c.spec.shadowTint || '#0a1220';
 
       ctx.save();
-      // Orbit ring for any sites anchored to this planet
       const hasChildSites = resolved.sites.some(
         (s) => s.site.anchor?.type === 'celestial' && s.site.anchor.celestialId === c.spec.id
       );
@@ -583,7 +686,6 @@ export function createLevelEditor({
         ctx.setLineDash([]);
       }
 
-      // Planetary rings
       if (c.spec.hasRings) {
         ctx.beginPath();
         ctx.ellipse(c.x, c.y, c.drawR * 1.9, c.drawR * 0.55, -0.35, 0, TAU);
@@ -592,27 +694,23 @@ export function createLevelEditor({
         ctx.stroke();
       }
 
-      // Sphere base (night side)
       ctx.beginPath();
       ctx.arc(c.x, c.y, c.drawR, 0, TAU);
       ctx.fillStyle = shadowCol;
       ctx.fill();
 
-      // Sunlit hemisphere facing sunAngle
       ctx.beginPath();
       ctx.arc(c.x, c.y, c.drawR, sunAngle - Math.PI * 0.5, sunAngle + Math.PI * 0.5);
       ctx.closePath();
       ctx.fillStyle = baseCol;
       ctx.fill();
 
-      // Atmosphere rim
       ctx.beginPath();
       ctx.arc(c.x, c.y, c.drawR, 0, TAU);
       ctx.strokeStyle = isSel ? '#ffffff' : c.spec.atmoColor || 'rgba(217, 209, 193, 0.5)';
       ctx.lineWidth = isSel ? 2.2 : 1.2;
       ctx.stroke();
 
-      // Label
       ctx.font = '600 10px "JetBrains Mono", monospace';
       ctx.fillStyle = isSel ? '#ffffff' : '#ede6d8';
       ctx.fillText(c.spec.name || c.spec.id, c.x + c.drawR + 8, c.y - 2);
@@ -628,7 +726,7 @@ export function createLevelEditor({
       hitItems.push({ kind: 'celestial', id: c.spec.id, x: c.x, y: c.y, r: Math.max(18, c.drawR + 4) });
     }
 
-    // 7. Site Pins (numbered story beats)
+    // 7. Site Pins
     for (const entry of siteScreen.values()) {
       const { site, x, y } = entry;
       const isSel = selection?.kind === 'site' && selection.id === site.id;
@@ -670,7 +768,7 @@ export function createLevelEditor({
       hitItems.push({ kind: 'site', id: site.id, x, y, r: 16 });
     }
 
-    // 8. Draggable Sun Handle on outer compass ring
+    // 8. Draggable Sun Handle
     const isSunSel = selection?.kind === 'sun';
     ctx.save();
     ctx.beginPath();
@@ -711,529 +809,86 @@ export function createLevelEditor({
     }
   }
 
-  // ======================== DRAWING: SITE BLUEPRINT VIEW ========================
-  function pickGridStep(pxPerUnit) {
-    const candidates = [25, 50, 100, 250, 500, 1000, 2500];
-    for (const c of candidates) {
-      if (c * pxPerUnit >= 52) return c;
-    }
-    return 2500;
-  }
-
-  function drawSiteView(map, w, h) {
-    hitItems = [];
-    const site = getActiveSite(map);
-    if (!site) return;
-
-    const resolved = resolveMapAnchors(map);
-    const siteAnchor = resolveSiteWorldAnchor(site, resolved.celestialsById);
-    const sunDir = normalize3(map.sky?.sunDir || [-0.58, 0.24, -0.78]);
-
-    // 1. Linear XZ grid
-    const step = pickGridStep(siteView.pxPerUnit);
-    const topLeft = siteScreenToWorld(0, 0, w, h);
-    const botRight = siteScreenToWorld(w, h, w, h);
-    const xStart = Math.floor(topLeft.x / step) * step;
-    const zStart = Math.floor(topLeft.z / step) * step;
-
-    ctx.save();
-    ctx.lineWidth = 1;
-    for (let x = xStart; x <= botRight.x; x += step) {
-      const sx = siteWorldToScreen(x, 0, w, h).x;
-      ctx.strokeStyle = x === 0 ? 'rgba(201, 163, 95, 0.26)' : 'rgba(217, 209, 193, 0.08)';
-      ctx.beginPath();
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, h);
-      ctx.stroke();
-    }
-    for (let z = zStart; z <= botRight.z; z += step) {
-      const sy = siteWorldToScreen(0, z, w, h).y;
-      ctx.strokeStyle = z === 0 ? 'rgba(201, 163, 95, 0.26)' : 'rgba(217, 209, 193, 0.08)';
-      ctx.beginPath();
-      ctx.moveTo(0, sy);
-      ctx.lineTo(w, sy);
-      ctx.stroke();
-    }
-
-    // Site boundary radius circle
-    const originPt = siteWorldToScreen(0, 0, w, h);
-    const radPx = (site.radius ?? 1000) * siteView.pxPerUnit;
-    ctx.beginPath();
-    ctx.arc(originPt.x, originPt.y, radPx, 0, TAU);
-    ctx.strokeStyle = 'rgba(201, 163, 95, 0.24)';
-    ctx.setLineDash([6, 6]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Dynamic scale bar (top-right inside canvas)
-    const barPx = step * siteView.pxPerUnit;
-    const bx = w - 20 - barPx;
-    const by = 22;
-    ctx.strokeStyle = 'rgba(232, 224, 208, 0.65)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(bx + barPx, by);
-    ctx.moveTo(bx, by - 4);
-    ctx.lineTo(bx, by + 4);
-    ctx.moveTo(bx + barPx, by - 4);
-    ctx.lineTo(bx + barPx, by + 4);
-    ctx.stroke();
-    ctx.font = '9.5px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(232, 224, 208, 0.78)';
-    ctx.textAlign = 'center';
-    ctx.fillText(`${formatDistance(step)} (${step}u)`, bx + barPx * 0.5, by + 14);
-    ctx.textAlign = 'left';
-    ctx.restore();
-
-    // 2. Edge directional indicators (Sun + Host Planet)
-    function drawEdgeCompass(dirXZ, label, color, slotY) {
-      const ang = Math.atan2(dirXZ[1], dirXZ[0]);
-      const cx = w - 58;
-      const cy = slotY;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.beginPath();
-      ctx.arc(0, 0, 15, 0, TAU);
-      ctx.fillStyle = 'rgba(8, 12, 18, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(217, 209, 193, 0.18)';
-      ctx.stroke();
-      ctx.rotate(ang);
-      ctx.beginPath();
-      ctx.moveTo(11, 0);
-      ctx.lineTo(-6, -5);
-      ctx.lineTo(-3, 0);
-      ctx.lineTo(-6, 5);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '8.5px "JetBrains Mono", monospace';
-      ctx.fillStyle = color;
-      ctx.textAlign = 'center';
-      ctx.fillText(label, cx, cy + 25);
-      ctx.restore();
-    }
-
-    drawEdgeCompass([sunDir[0], sunDir[2]], 'SUN', '#ffe192', 74);
-    const hostCel =
-      site.anchor?.type === 'celestial'
-        ? resolved.celestialsById.get(site.anchor.celestialId)
-        : resolved.celestials[0]?.spec;
-    if (hostCel) {
-      const cPos = resolveCelestialWorldPos(hostCel);
-      const toPlanet = [cPos[0] - siteAnchor[0], cPos[2] - siteAnchor[2]];
-      if (Math.hypot(toPlanet[0], toPlanet[1]) > 1) {
-        drawEdgeCompass(toPlanet, (hostCel.name || 'PLANET').toUpperCase().slice(0, 10), '#7ac8e6', 124);
-      }
-    }
-
-    // 3. Volumetric Cloud footprints (drawn first underneath solid objects)
-    const clouds = site.volumetricClouds || [];
-    clouds.forEach((v, idx) => {
-      const c = v.center || [0, 0, 0];
-      const hs = v.halfSize || [2000, 1000, 2000];
-      const pt = siteWorldToScreen(c[0], c[2], w, h);
-      const rw = hs[0] * 2 * siteView.pxPerUnit;
-      const rh = hs[2] * 2 * siteView.pxPerUnit;
-      const isSel = selection?.kind === 'cloud' && selection.index === idx;
-
-      ctx.save();
-      ctx.fillStyle = isSel ? 'rgba(229, 122, 176, 0.22)' : 'rgba(229, 122, 176, 0.11)';
-      ctx.strokeStyle = isSel ? '#ffffff' : 'rgba(229, 122, 176, 0.65)';
-      ctx.lineWidth = isSel ? 2 : 1.2;
-      ctx.setLineDash([7, 5]);
-      ctx.fillRect(pt.x - rw * 0.5, pt.y - rh * 0.5, rw, rh);
-      ctx.strokeRect(pt.x - rw * 0.5, pt.y - rh * 0.5, rw, rh);
-      ctx.setLineDash([]);
-
-      // Center handle
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 7, 0, TAU);
-      ctx.fillStyle = ENTITY_COLORS.cloud;
-      ctx.fill();
-      ctx.font = '9px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#f8c3df';
-      ctx.fillText(`CLOUD (${v.technique || 'cloudflight'})`, pt.x + 11, pt.y + 3);
-      ctx.restore();
-
-      hitItems.push({ kind: 'cloud', index: idx, x: pt.x, y: pt.y, r: 16 });
-    });
-
-    // 4. Hero Asteroids (faceted rock polygons scaled to real XZ footprint)
-    (site.heroAsteroids || []).forEach((a, idx) => {
-      const pt = siteWorldToScreen(a.pos[0], a.pos[2], w, h);
-      const sx = Array.isArray(a.scale) ? a.scale[0] : a.scale ?? 42;
-      const sz = Array.isArray(a.scale) ? a.scale[2] : a.scale ?? 42;
-      const rx = Math.max(7, sx * siteView.pxPerUnit);
-      const rz = Math.max(7, sz * siteView.pxPerUnit);
-      const isSel = selection?.kind === 'asteroid' && selection.index === idx;
-
-      ctx.save();
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(-(a.rot?.[1] ?? 0));
-      ctx.beginPath();
-      const sides = 7;
-      for (let s = 0; s < sides; s++) {
-        const ang = (s / sides) * TAU;
-        const wob = 0.84 + ((idx * 3 + s * 5) % 4) * 0.08;
-        const px = Math.cos(ang) * rx * wob;
-        const py = Math.sin(ang) * rz * wob;
-        if (s === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = isSel ? 'rgba(175, 146, 128, 0.45)' : 'rgba(130, 108, 94, 0.28)';
-      ctx.fill();
-      ctx.strokeStyle = isSel ? '#ffffff' : ENTITY_COLORS.asteroid;
-      ctx.lineWidth = isSel ? 2 : 1.3;
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '8.5px "JetBrains Mono", monospace';
-      ctx.fillStyle = isSel ? '#fff' : 'rgba(210, 190, 174, 0.72)';
-      ctx.fillText(`AST-${idx + 1}`, pt.x + rx + 4, pt.y + 3);
-      ctx.restore();
-
-      hitItems.push({ kind: 'asteroid', index: idx, x: pt.x, y: pt.y, r: Math.max(13, Math.max(rx, rz)) });
-    });
-
-    // 5. Derelict Spinal Stations
-    (site.derelicts || []).forEach((d, idx) => {
-      const pt = siteWorldToScreen(d.pos[0], d.pos[2], w, h);
-      const lenPx = Math.max(18, 95 * (d.scale ?? 1.1) * siteView.pxPerUnit);
-      const widPx = Math.max(8, 28 * (d.scale ?? 1.1) * siteView.pxPerUnit);
-      const isSel = selection?.kind === 'derelict' && selection.index === idx;
-
-      ctx.save();
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(-(d.rot?.[1] ?? 0));
-      ctx.fillStyle = isSel ? 'rgba(232, 155, 90, 0.4)' : 'rgba(232, 155, 90, 0.22)';
-      ctx.strokeStyle = isSel ? '#ffffff' : ENTITY_COLORS.derelict;
-      ctx.lineWidth = isSel ? 2 : 1.5;
-      ctx.fillRect(-widPx * 0.5, -lenPx * 0.5, widPx, lenPx);
-      ctx.strokeRect(-widPx * 0.5, -lenPx * 0.5, widPx, lenPx);
-      // Spine ribs
-      ctx.beginPath();
-      ctx.moveTo(0, -lenPx * 0.5);
-      ctx.lineTo(0, lenPx * 0.5);
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '600 9px "JetBrains Mono", monospace';
-      ctx.fillStyle = isSel ? '#fff' : '#f4ba86';
-      ctx.fillText(d.name || `DERELICT ${idx + 1}`, pt.x + Math.max(14, widPx * 0.6), pt.y - 2);
-      ctx.restore();
-
-      hitItems.push({ kind: 'derelict', index: idx, x: pt.x, y: pt.y, r: Math.max(16, lenPx * 0.45) });
-    });
-
-    // 6. Dead Ring Gates
-    (site.gates || []).forEach((g, idx) => {
-      const pt = siteWorldToScreen(g.pos[0], g.pos[2], w, h);
-      const rPx = Math.max(12, (g.r ?? 46) * siteView.pxPerUnit);
-      const isSel = selection?.kind === 'gate' && selection.index === idx;
-
-      ctx.save();
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(-(g.rot?.[1] ?? 0));
-      ctx.strokeStyle = isSel ? '#ffffff' : ENTITY_COLORS.gate;
-      ctx.lineWidth = isSel ? 2.5 : 2;
-      // Ring aperture bar seen from top-down + normal sightline arrow
-      ctx.beginPath();
-      ctx.moveTo(-rPx, 0);
-      ctx.lineTo(rPx, 0);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.min(rPx, 24), 0, TAU);
-      ctx.strokeStyle = isSel ? 'rgba(255,255,255,0.65)' : 'rgba(84, 188, 209, 0.4)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      // Sightline direction tick (through the ring along local -Z)
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, -Math.max(18, rPx * 0.85));
-      ctx.strokeStyle = isSel ? '#ffffff' : '#8cf4ff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '600 9px "JetBrains Mono", monospace';
-      ctx.fillStyle = isSel ? '#fff' : '#8ee3f4';
-      ctx.fillText(g.name || `RING GATE ${idx + 1}`, pt.x + rPx + 6, pt.y + 3);
-      ctx.restore();
-
-      hitItems.push({ kind: 'gate', index: idx, x: pt.x, y: pt.y, r: Math.max(15, rPx * 0.65) });
-    });
-
-    // 7. Hero Debris
-    (site.heroDebris || []).forEach((hObj, idx) => {
-      const pt = siteWorldToScreen(hObj.pos[0], hObj.pos[2], w, h);
-      const s = Array.isArray(hObj.scale) ? Math.max(...hObj.scale) : hObj.scale ?? 18;
-      const rad = clamp(s * siteView.pxPerUnit * 0.45, 5, 16);
-      const isSel = selection?.kind === 'debris' && selection.index === idx;
-
-      ctx.save();
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(-(hObj.rot?.[1] ?? 0));
-      ctx.beginPath();
-      ctx.moveTo(0, -rad);
-      ctx.lineTo(rad, 0);
-      ctx.lineTo(0, rad);
-      ctx.lineTo(-rad, 0);
-      ctx.closePath();
-      ctx.fillStyle = isSel ? 'rgba(180, 202, 220, 0.45)' : 'rgba(140, 162, 180, 0.22)';
-      ctx.fill();
-      ctx.strokeStyle = isSel ? '#ffffff' : ENTITY_COLORS.debris;
-      ctx.lineWidth = isSel ? 2 : 1.2;
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '8.5px "JetBrains Mono", monospace';
-      ctx.fillStyle = isSel ? '#fff' : 'rgba(195, 210, 222, 0.72)';
-      ctx.fillText(shortDebrisLabel(hObj.id), pt.x + rad + 5, pt.y + 3);
-      ctx.restore();
-
-      hitItems.push({ kind: 'debris', index: idx, x: pt.x, y: pt.y, r: Math.max(12, rad + 4) });
-    });
-
-    // 8. Objective / Story Beacons
-    (site.beacons || []).forEach((b, idx) => {
-      const pt = siteWorldToScreen(b.pos[0], b.pos[2], w, h);
-      const isSel = selection?.kind === 'beacon' && selection.index === idx;
-      const col = b.color || ENTITY_COLORS.beacon;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 13, 0, TAU);
-      ctx.fillStyle = 'rgba(255, 210, 102, 0.14)';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(pt.x, pt.y - 8);
-      ctx.lineTo(pt.x + 8, pt.y);
-      ctx.lineTo(pt.x, pt.y + 8);
-      ctx.lineTo(pt.x - 8, pt.y);
-      ctx.closePath();
-      ctx.fillStyle = col;
-      ctx.fill();
-      ctx.strokeStyle = isSel ? '#ffffff' : '#12161e';
-      ctx.lineWidth = isSel ? 2.2 : 1.2;
-      ctx.stroke();
-
-      ctx.font = '600 9.5px "JetBrains Mono", monospace';
-      ctx.fillStyle = isSel ? '#fff' : '#ffe59f';
-      ctx.fillText(`★ ${b.name || 'BEACON'}`, pt.x + 13, pt.y + 3);
-      ctx.restore();
-
-      hitItems.push({ kind: 'beacon', index: idx, x: pt.x, y: pt.y, r: 15 });
-    });
-
-    // 9. Arrival / Spawn Vantage point
-    if (site.arrival?.pos) {
-      const pt = siteWorldToScreen(site.arrival.pos[0], site.arrival.pos[2], w, h);
-      const isSel = selection?.kind === 'arrival';
-      const yaw = site.arrival.yaw ?? 0;
-
-      ctx.save();
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(-yaw);
-      ctx.beginPath();
-      ctx.moveTo(0, -12);
-      ctx.lineTo(8, 8);
-      ctx.lineTo(0, 3);
-      ctx.lineTo(-8, 8);
-      ctx.closePath();
-      ctx.fillStyle = isSel ? '#ffffff' : ENTITY_COLORS.arrival;
-      ctx.fill();
-      ctx.strokeStyle = '#07111a';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '600 9px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#aaf6ff';
-      ctx.fillText('ARRIVAL', pt.x + 12, pt.y + 3);
-      ctx.restore();
-
-      hitItems.push({ kind: 'arrival', x: pt.x, y: pt.y, r: 15 });
-    }
-
-    // 10. Live Player Ship (if within 15 km of this site)
-    const shipPose = getShipMapPose();
-    if (shipPose) {
-      const lx = shipPose.pos[0] - siteAnchor[0];
-      const lz = shipPose.pos[2] - siteAnchor[2];
-      if (Math.hypot(lx, lz) < 15000) {
-        const sp = siteWorldToScreen(lx, lz, w, h);
-        ctx.save();
-        ctx.translate(sp.x, sp.y);
-        const ang = Math.atan2(shipPose.forward[2], shipPose.forward[0]);
-        ctx.rotate(ang);
-        ctx.beginPath();
-        ctx.moveTo(9, 0);
-        ctx.lineTo(-6, -6);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-6, 6);
-        ctx.closePath();
-        ctx.fillStyle = '#7dffb3';
-        ctx.fill();
-        ctx.strokeStyle = '#07140d';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    drawElevationStrip(site);
-  }
-
-  // ======================== ELEVATION (Y) STRIP ========================
-  function collectSiteYItems(site) {
-    const items = [];
-    if (site.arrival?.pos) {
-      items.push({ kind: 'arrival', label: 'ARRIVAL', pos: site.arrival.pos, color: ENTITY_COLORS.arrival });
-    }
-    (site.beacons || []).forEach((b, i) =>
-      items.push({ kind: 'beacon', index: i, label: b.name || `B${i + 1}`, pos: b.pos, color: b.color || ENTITY_COLORS.beacon })
-    );
-    (site.gates || []).forEach((g, i) =>
-      items.push({ kind: 'gate', index: i, label: `G${i + 1}`, pos: g.pos, color: ENTITY_COLORS.gate })
-    );
-    (site.derelicts || []).forEach((d, i) =>
-      items.push({ kind: 'derelict', index: i, label: `D${i + 1}`, pos: d.pos, color: ENTITY_COLORS.derelict })
-    );
-    (site.heroDebris || []).forEach((h, i) =>
-      items.push({ kind: 'debris', index: i, label: `H${i + 1}`, pos: h.pos, color: ENTITY_COLORS.debris })
-    );
-    (site.heroAsteroids || []).forEach((a, i) =>
-      items.push({ kind: 'asteroid', index: i, label: `A${i + 1}`, pos: a.pos, color: ENTITY_COLORS.asteroid })
-    );
-    (site.volumetricClouds || []).forEach((v, i) =>
-      items.push({ kind: 'cloud', index: i, label: `C${i + 1}`, pos: v.center, color: ENTITY_COLORS.cloud })
-    );
-    return items;
-  }
-
-  function drawElevationStrip(site) {
-    elevHitItems = [];
-    if (!elevStripEl.classList.contains('is-visible')) return;
-    const rect = elevStripEl.getBoundingClientRect();
-    const w = rect.width;
-    const h = rect.height;
-    if (w <= 0 || h <= 0) return;
-
-    elevCtx.clearRect(0, 0, w, h);
-    const items = collectSiteYItems(site);
-    let maxY = 180;
-    for (const it of items) maxY = Math.max(maxY, Math.abs(it.pos?.[1] || 0) * 1.25);
-
-    const midY = h * 0.52;
-    const padX = 56;
-    const usableH = h * 0.38;
-
-    // Baseline Y = 0
-    elevCtx.strokeStyle = 'rgba(201, 163, 95, 0.3)';
-    elevCtx.lineWidth = 1;
-    elevCtx.beginPath();
-    elevCtx.moveTo(padX, midY);
-    elevCtx.lineTo(w - 16, midY);
-    elevCtx.stroke();
-
-    elevCtx.font = '8.5px "JetBrains Mono", monospace';
-    elevCtx.fillStyle = 'rgba(217, 209, 193, 0.55)';
-    elevCtx.fillText('ELEV (Y)', 8, 13);
-    elevCtx.fillText(`+${Math.round(maxY)}`, 8, 25);
-    elevCtx.fillText('  0', 8, midY + 3);
-    elevCtx.fillText(`-${Math.round(maxY)}`, 8, h - 6);
-
-    const spanW = Math.max(40, w - padX - 24);
-    items.forEach((it, i) => {
-      const frac = items.length > 1 ? i / (items.length - 1) : 0.5;
-      const x = padX + frac * spanW;
-      const yVal = it.pos?.[1] || 0;
-      const y = midY - (yVal / maxY) * usableH;
-      const isSel =
-        selection &&
-        selection.kind === it.kind &&
-        (selection.index === undefined || selection.index === it.index);
-
-      elevCtx.strokeStyle = isSel ? '#ffffff' : 'rgba(217, 209, 193, 0.28)';
-      elevCtx.lineWidth = isSel ? 1.5 : 1;
-      elevCtx.beginPath();
-      elevCtx.moveTo(x, midY);
-      elevCtx.lineTo(x, y);
-      elevCtx.stroke();
-
-      elevCtx.beginPath();
-      elevCtx.arc(x, y, isSel ? 5.5 : 3.8, 0, TAU);
-      elevCtx.fillStyle = isSel ? '#ffffff' : it.color;
-      elevCtx.fill();
-
-      if (isSel || items.length <= 16) {
-        elevCtx.fillStyle = isSel ? '#ffffff' : 'rgba(217, 209, 193, 0.55)';
-        elevCtx.textAlign = 'center';
-        elevCtx.fillText(it.label.slice(0, 7), x, y < midY ? y - 7 : y + 13);
-        elevCtx.textAlign = 'left';
-      }
-
-      elevHitItems.push({ ...it, x, y, midY, usableH, maxY });
-    });
-  }
-
-  function draw() {
-    if (!open) return;
+  function drawSystem() {
+    if (!open || viewMode !== 'system') return;
     const map = getMap?.();
     if (!map) return;
     const rect = canvasWrapEl.getBoundingClientRect();
-    const w = rect.width;
-    const h = rect.height;
-    if (w <= 0 || h <= 0) return;
-
-    ctx.clearRect(0, 0, w, h);
-    if (viewMode === 'system') {
-      drawSystemView(map, w, h);
-    } else {
-      drawSiteView(map, w, h);
-    }
+    if (rect.width <= 0 || rect.height <= 0) return;
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    drawSystemView(map, rect.width, rect.height);
   }
 
-  // ======================== LIVE 3D NOTIFICATION ========================
-  function notifyChange(kind = 'site', drag = null) {
-    markDirty();
-    const map = getMap?.();
-    if (map) {
-      // Keep top-level map.spawn synced with Beat 1 arrival when Beat 1 is at origin
-      const firstSite = map.sites?.[0];
-      if (firstSite?.anchor?.type === 'origin' && firstSite.arrival?.pos) {
-        map.spawn = {
-          ...(map.spawn || {}),
-          position: [...firstSite.arrival.pos],
-          yaw: firstSite.arrival.yaw ?? 0,
-          pitch: firstSite.arrival.pitch ?? 0
-        };
-      }
-    }
-    // Preview in 2D while dragging. Rebuild the paused 3D scene once on release.
-    if (drag) drag.change = { kind, map };
-    else onMapChange?.({ kind, map });
-    draw();
-  }
-
-  // ======================== INSPECTOR RENDERING ========================
+  // ======================== INSPECTOR RENDERING & LIVE SYNC ========================
   function getSelectedSiteEntity(site) {
     if (!site || !selection) return null;
     if (selection.kind === 'arrival') return site.arrival;
     const coll = SITE_ENTITY_COLLECTIONS[selection.kind];
     if (!coll || !Array.isArray(site[coll])) return null;
     return site[coll][selection.index] || null;
+  }
+
+  /** Updates numeric inspector fields smoothly while dragging the 3D gizmo without rebuilding DOM. */
+  function syncInspectorNumbersLive() {
+    if (viewMode !== 'site' || !selection) return;
+    const site = getActiveSite(getMap?.());
+    const entity = getSelectedSiteEntity(site);
+    if (!entity) return;
+
+    const pos = entity.pos || entity.center;
+    if (pos) {
+      const setVal = (bind, v) => {
+        const el = inspectorEl.querySelector(`[data-bind="${bind}"]`);
+        if (el && document.activeElement !== el) el.value = String(v);
+      };
+      setVal('ent-x', Math.round(pos[0]));
+      setVal('ent-y', Math.round(pos[1]));
+      setVal('ent-z', Math.round(pos[2]));
+      setVal('ent-y-slider', clamp(Math.round(pos[1]), -600, 600));
+      const yLbl = inspectorEl.querySelector('[data-val="ent-y-slider"]');
+      if (yLbl) yLbl.textContent = `${Math.round(pos[1])}u`;
+    }
+
+    const rot = entity.rot || [0, 0, 0];
+    const yawDeg = Math.round(((selection.kind === 'arrival' ? entity.yaw : rot[1]) || 0) * DEG);
+    const pitchDeg = Math.round(((selection.kind === 'arrival' ? entity.pitch : rot[0]) || 0) * DEG);
+    const rollDeg = Math.round((rot[2] || 0) * DEG);
+
+    const setRange = (bind, val, text) => {
+      const el = inspectorEl.querySelector(`[data-bind="${bind}"]`);
+      if (el && document.activeElement !== el) el.value = String(val);
+      const lbl = inspectorEl.querySelector(`[data-val="${bind}"]`);
+      if (lbl) lbl.textContent = text;
+    };
+    setRange('ent-yaw', yawDeg, `${yawDeg}°`);
+    setRange('ent-pitch', pitchDeg, `${pitchDeg}°`);
+    setRange('ent-roll', rollDeg, `${rollDeg}°`);
+
+    if (selection.kind === 'asteroid') {
+      const sc = Array.isArray(entity.scale) ? entity.scale : [entity.scale ?? 42, entity.scale ?? 42, entity.scale ?? 42];
+      const setN = (b, v) => {
+        const el = inspectorEl.querySelector(`[data-bind="${b}"]`);
+        if (el && document.activeElement !== el) el.value = String(Math.round(v));
+      };
+      setN('ent-sx', sc[0]);
+      setN('ent-sy', sc[1]);
+      setN('ent-sz', sc[2]);
+    } else if (selection.kind === 'gate') {
+      setRange('ent-gate-r', entity.r ?? 46, `${entity.r ?? 46}u`);
+    } else if (selection.kind === 'derelict') {
+      setRange('ent-scale', entity.scale ?? 1.1, (entity.scale ?? 1.1).toFixed(2));
+    } else if (selection.kind === 'debris') {
+      const sc = Array.isArray(entity.scale) ? entity.scale[0] : entity.scale ?? 18;
+      setRange('ent-scale', sc, String(sc));
+    } else if (selection.kind === 'cloud' && entity.halfSize) {
+      const setN = (b, v) => {
+        const el = inspectorEl.querySelector(`[data-bind="${b}"]`);
+        if (el && document.activeElement !== el) el.value = String(Math.round(v));
+      };
+      setN('cloud-hx', entity.halfSize[0]);
+      setN('cloud-hy', entity.halfSize[1]);
+      setN('cloud-hz', entity.halfSize[2]);
+    }
   }
 
   function renderInspector() {
@@ -1314,7 +969,6 @@ export function createLevelEditor({
         }
       }
 
-      // Default System Overview: Story Arc Beats List
       const beatCards = sites
         .map((s, idx) => {
           const hostName =
@@ -1325,7 +979,7 @@ export function createLevelEditor({
             <div class="le-beat-card" data-le-pick-site="${escapeHtml(s.id)}">
               <div class="le-beat-head">
                 <span class="le-beat-name">Beat ${s.beat ?? idx + 1} · ${escapeHtml(s.name || s.id)}</span>
-                <button class="le-btn le-btn-sm" type="button" data-le-open-site="${escapeHtml(s.id)}">Blueprint</button>
+                <button class="le-btn le-btn-sm" type="button" data-le-open-site="${escapeHtml(s.id)}">Edit 3D</button>
               </div>
               <span class="le-beat-sub">${escapeHtml(s.subtitle || '')} · ${escapeHtml(hostName)}</span>
               <span class="le-beat-note">${escapeHtml(s.storyNote || 'No story notes yet.')}</span>
@@ -1343,14 +997,14 @@ export function createLevelEditor({
         <div class="le-section">
           <div class="le-sec-head"><h3 class="le-sec-title">System Overview</h3></div>
           <p class="le-hint" style="margin:0;line-height:1.5">
-            Click or drag the <strong>Sun</strong> to sculpt planetary lighting, drag <strong>Planets</strong> to tune jump distances, or double-click any numbered <strong>Site Pin</strong> to arrange bases, asteroids, clouds, and beacons on its 2D grid.
+            Drag the <strong>Sun</strong> or <strong>Planets</strong> to tune lighting and jump distances, or double-click any <strong>Site Pin</strong> to open its lightweight 3D scenario editor.
           </p>
         </div>
       `;
       return;
     }
 
-    // ======================== SITE VIEW INSPECTOR ========================
+    // ======================== 3D SITE VIEW INSPECTOR ========================
     const site = getActiveSite(map);
     if (!site) return;
 
@@ -1489,6 +1143,7 @@ export function createLevelEditor({
 
     const canRotate = selection.kind !== 'beacon' && selection.kind !== 'cloud';
     const canDelete = selection.kind !== 'arrival';
+    const hasShipPose = Boolean(getShipMapPose());
 
     inspectorEl.innerHTML = `
       <div class="le-section">
@@ -1533,9 +1188,10 @@ export function createLevelEditor({
         }
         ${extraHtml}
         <div class="le-actions-row">
-          <button class="le-btn le-btn-sm" type="button" data-le-action="snap-ship" title="Move object to your ship's current 3D position">Move to Ship</button>
-          ${canDelete ? '<button class="le-btn le-btn-sm" type="button" data-le-action="duplicate">Duplicate</button>' : ''}
-          ${canDelete ? '<button class="le-btn le-btn-sm is-danger" type="button" data-le-action="delete">Delete</button>' : ''}
+          <button class="le-btn le-btn-sm" type="button" data-le-action="focus-sel" title="Focus 3D camera on this object (F)">Focus · F</button>
+          ${hasShipPose ? '<button class="le-btn le-btn-sm" type="button" data-le-action="snap-ship" title="Move object to ship position">To Ship</button>' : ''}
+          ${canDelete ? '<button class="le-btn le-btn-sm" type="button" data-le-action="duplicate" title="Duplicate (Cmd/Ctrl+D)">Duplicate</button>' : ''}
+          ${canDelete ? '<button class="le-btn le-btn-sm is-danger" type="button" data-le-action="delete" title="Delete (Del)">Delete</button>' : ''}
         </div>
       </div>
     `;
@@ -1564,11 +1220,23 @@ export function createLevelEditor({
     const orbAz = Math.round(Math.atan2(od[2], od[0]) * DEG);
     const orbEl = Math.round(Math.asin(clamp(od[1], -1, 1)) * DEG);
 
+    // Quick entity count summary in 3D Site view
+    const counts = !inSystemView
+      ? `
+        <div class="le-section">
+          <div class="le-sec-head"><h3 class="le-sec-title">Scene Outliner</h3><span class="le-sec-badge">CLICK TO SELECT</span></div>
+          <div class="le-outliner">
+            ${buildOutlinerHtml(site)}
+          </div>
+        </div>
+      `
+      : '';
+
     return `
       <div class="le-section">
         <div class="le-sec-head">
           <h3 class="le-sec-title">Story Beat ${site.beat ?? 1}</h3>
-          ${inSystemView ? `<button class="le-btn is-primary le-btn-sm" type="button" data-le-open-site="${escapeHtml(site.id)}">Open Blueprint</button>` : '<span class="le-sec-badge">D&D NOTES</span>'}
+          ${inSystemView ? `<button class="le-btn is-primary le-btn-sm" type="button" data-le-open-site="${escapeHtml(site.id)}">Open 3D Editor</button>` : '<span class="le-sec-badge">SCENARIO</span>'}
         </div>
         <div class="le-field-grid2">
           <div class="le-field">
@@ -1593,6 +1261,8 @@ export function createLevelEditor({
           <select class="le-select" data-bind="site-next">${nextOpts}</select>
         </div>
       </div>
+
+      ${counts}
 
       <div class="le-section">
         <div class="le-sec-head"><h3 class="le-sec-title">Orbital Anchor & Ambient</h3></div>
@@ -1641,6 +1311,29 @@ export function createLevelEditor({
     `;
   }
 
+  function buildOutlinerHtml(site) {
+    const rows = [];
+    const pushRow = (kind, index, name, color) => {
+      rows.push(`
+        <button class="le-outliner-row" type="button" data-le-outliner-kind="${kind}" ${index !== null ? `data-le-outliner-idx="${index}"` : ''}>
+          <span class="le-add-swatch" style="background:${color}"></span>
+          <span class="le-outliner-name">${escapeHtml(name)}</span>
+          <span class="le-outliner-tag">${kind.toUpperCase()}</span>
+        </button>
+      `);
+    };
+    if (site.arrival?.pos) pushRow('arrival', null, 'Arrival Spawn', ENTITY_COLORS.arrival);
+    (site.gates || []).forEach((g, i) => pushRow('gate', i, g.name || `Ring Gate ${i + 1}`, ENTITY_COLORS.gate));
+    (site.derelicts || []).forEach((d, i) => pushRow('derelict', i, d.name || `Derelict ${i + 1}`, ENTITY_COLORS.derelict));
+    (site.beacons || []).forEach((b, i) =>
+      pushRow('beacon', i, b.name || `Beacon ${i + 1}`, b.color || (b.kind === 'warp' ? ENTITY_COLORS.warpBeacon : ENTITY_COLORS.beacon))
+    );
+    (site.heroAsteroids || []).forEach((a, i) => pushRow('asteroid', i, `AST-${i + 1} (V${a.variant ?? 0})`, ENTITY_COLORS.asteroid));
+    (site.heroDebris || []).forEach((h, i) => pushRow('debris', i, h.id || `Debris ${i + 1}`, ENTITY_COLORS.debris));
+    (site.volumetricClouds || []).forEach((c, i) => pushRow('cloud', i, `Cloud ${i + 1}`, ENTITY_COLORS.cloud));
+    return rows.join('') || '<div class="le-palette-empty">Drag assets from the left palette into the 3D scene</div>';
+  }
+
   // ======================== INSPECTOR INPUT HANDLERS ========================
   inspectorEl.addEventListener('input', (e) => {
     const bind = e.target.dataset.bind;
@@ -1650,7 +1343,6 @@ export function createLevelEditor({
 
     const valEl = inspectorEl.querySelector(`[data-val="${bind}"]`);
 
-    // Sun bindings
     if (bind === 'sun-az' || bind === 'sun-el') {
       const az = Number(inspectorEl.querySelector('[data-bind="sun-az"]')?.value || 0) * RAD;
       const el = Number(inspectorEl.querySelector('[data-bind="sun-el"]')?.value || 0) * RAD;
@@ -1661,7 +1353,6 @@ export function createLevelEditor({
       return;
     }
 
-    // Celestial bindings
     if (bind.startsWith('cel-') && selection?.kind === 'celestial') {
       const cel = (map.celestials || []).find((c) => c.id === selection.id);
       if (!cel) return;
@@ -1691,7 +1382,6 @@ export function createLevelEditor({
       return;
     }
 
-    // Site story & anchor bindings
     const sites = map.sites;
     const site =
       viewMode === 'system' && selection?.kind === 'site'
@@ -1717,7 +1407,7 @@ export function createLevelEditor({
         const v = Number(e.target.value);
         if (Number.isFinite(v) && v >= 50) {
           site.anchor.altitudeKm = v;
-          notifyChange('site');
+          notifyChange('site', { rebuild3D: true });
         }
       } else if (bind === 'site-orb-az' || bind === 'site-orb-el') {
         const az = Number(inspectorEl.querySelector('[data-bind="site-orb-az"]')?.value || 0) * RAD;
@@ -1725,7 +1415,7 @@ export function createLevelEditor({
         const cosEl = Math.cos(el);
         site.anchor.offsetDir = [Math.cos(az) * cosEl, Math.sin(el), Math.sin(az) * cosEl];
         if (valEl) valEl.textContent = `${e.target.value}°`;
-        notifyChange('site');
+        notifyChange('site', { rebuild3D: true });
       } else if (bind === 'site-amb-ast' || bind === 'site-amb-deb') {
         site.ambient = site.ambient || {};
         const v = Number(e.target.value);
@@ -1737,10 +1427,10 @@ export function createLevelEditor({
       return;
     }
 
-    // Selected site entity bindings
     const entity = getSelectedSiteEntity(site);
     if (!entity) return;
     const pos = entity.pos || entity.center;
+    let needsRebuild3D = false;
 
     if (bind === 'ent-x') pos[0] = Number(e.target.value) || 0;
     else if (bind === 'ent-y') {
@@ -1784,10 +1474,14 @@ export function createLevelEditor({
     } else if (bind === 'ent-gate-r') {
       entity.r = Number(e.target.value);
       if (valEl) valEl.textContent = `${entity.r}u`;
-    } else if (bind === 'ent-name') entity.name = e.target.value;
-    else if (bind === 'ent-subtitle') entity.subtitle = e.target.value;
-    else if (bind === 'ent-color') entity.color = e.target.value;
-    else if (bind === 'ent-maxrange') entity.maxRange = Math.max(200, Number(e.target.value) || 2800);
+    } else if (bind === 'ent-name') {
+      entity.name = e.target.value;
+      needsRebuild3D = true;
+    } else if (bind === 'ent-subtitle') entity.subtitle = e.target.value;
+    else if (bind === 'ent-color') {
+      entity.color = e.target.value;
+      needsRebuild3D = true;
+    } else if (bind === 'ent-maxrange') entity.maxRange = Math.max(200, Number(e.target.value) || 2800);
     else if (bind === 'cloud-hx' || bind === 'cloud-hy' || bind === 'cloud-hz') {
       entity.halfSize = entity.halfSize || [3000, 1200, 2600];
       const v = Math.max(300, Number(e.target.value) || 1200);
@@ -1802,7 +1496,7 @@ export function createLevelEditor({
       if (valEl) valEl.textContent = String(entity.deckOffset);
     }
 
-    notifyChange('site');
+    notifyChange(selection.kind === 'cloud' ? 'site' : 'object', { rebuild3D: needsRebuild3D });
   });
 
   inspectorEl.addEventListener('change', (e) => {
@@ -1837,12 +1531,12 @@ export function createLevelEditor({
         site.anchor = { type: 'origin' };
       }
       renderInspector();
-      notifyChange('site');
+      notifyChange('site', { rebuild3D: true });
       return;
     }
     if (bind === 'site-anchor-cel') {
       site.anchor.celestialId = e.target.value;
-      notifyChange('site');
+      notifyChange('site', { rebuild3D: true });
       return;
     }
 
@@ -1859,41 +1553,82 @@ export function createLevelEditor({
       entity.enabled = e.target.checked;
       renderInspector();
     }
-    notifyChange('site');
+    notifyChange('site', { rebuild3D: true });
   });
 
-  // ======================== ADD / DUPLICATE / DELETE / SNAP ========================
-  function addSiteObject(kind) {
+  // ======================== SPAWN / DUPLICATE / DELETE / SNAP ========================
+  function spawnAssetAt(payload, pos = [0, 0, -180]) {
     const map = getMap?.();
     if (!map) return;
     const site = getActiveSite(map);
     if (!site) return;
+
+    const kind = payload.kind;
     const resolvedKind = kind === 'warpBeacon' ? 'beacon' : kind;
     const coll = SITE_ENTITY_COLLECTIONS[resolvedKind];
     if (!coll) return;
     site[coll] = site[coll] || [];
 
-    const x = Math.round(siteView.cx);
-    const z = Math.round(siteView.cz);
+    const x = Math.round(pos[0] || 0);
+    const y = Math.round(pos[1] || 0);
+    const z = Math.round(pos[2] || 0);
+
     let item;
     if (kind === 'debris') {
-      item = { id: 'parabolic-relay-dish', pos: [x, 0, z], rot: [0.2, 0.4, -0.15], scale: 20, spin: [0.01, 0.015, 0] };
+      item = {
+        id: payload.debrisId || 'parabolic-relay-dish',
+        pos: [x, y, z],
+        rot: [0.15, 0.35, -0.1],
+        scale: 20,
+        spin: [0.01, 0.015, 0]
+      };
     } else if (kind === 'asteroid') {
-      item = { variant: 0, pos: [x, 0, z], rot: [0.3, 0.7, 0.2], scale: [48, 44, 42], spin: [0.003, 0.005, 0] };
+      const variant = payload.variant ?? 0;
+      const defaultScale = variant === 2 ? [64, 34, 52] : variant === 1 ? [54, 48, 50] : [48, 52, 44];
+      item = { variant, pos: [x, y, z], rot: [0.25, 0.65, 0.15], scale: defaultScale, spin: [0.003, 0.005, 0] };
     } else if (kind === 'gate') {
-      item = { name: `Relay Ring ${site[coll].length + 1}`, subtitle: 'Dead Transit Gate', pos: [x, 0, z], rot: [0, 0, 0], r: 48, static: true };
+      item = {
+        name: `Relay Ring ${site[coll].length + 1}`,
+        subtitle: 'Dead Transit Gate',
+        pos: [x, y, z],
+        rot: [0, 0, 0],
+        r: 48,
+        static: true
+      };
     } else if (kind === 'derelict') {
-      item = { name: `Derelict Hulk ${site[coll].length + 1}`, subtitle: 'Shattered Outpost', pos: [x, 0, z], rot: [0.2, 0.4, 0], scale: 1.05 };
+      item = {
+        name: `Derelict Hulk ${site[coll].length + 1}`,
+        subtitle: 'Shattered Outpost',
+        pos: [x, y, z],
+        rot: [0.15, 0.35, 0],
+        scale: 1.05
+      };
     } else if (kind === 'warpBeacon') {
-      item = { id: `warp-${Date.now().toString(36)}`, name: site.name || 'Warp Beacon', subtitle: 'Warp Beacon', kind: 'warp', enabled: true, pos: [x, 12, z], color: '#6ce4ff' };
+      item = {
+        id: `warp-${Date.now().toString(36)}`,
+        name: site.name || 'Warp Beacon',
+        subtitle: 'Warp Beacon',
+        kind: 'warp',
+        enabled: true,
+        pos: [x, y + 12, z],
+        color: '#6ce4ff'
+      };
     } else if (kind === 'beacon') {
-      item = { id: `beacon-${Date.now().toString(36)}`, name: 'Signal Beacon', subtitle: 'Story Objective', kind: 'objective', pos: [x, 12, z], color: '#f6c15c', maxRange: 3000 };
+      item = {
+        id: `beacon-${Date.now().toString(36)}`,
+        name: 'Signal Beacon',
+        subtitle: 'Story Objective',
+        kind: 'objective',
+        pos: [x, y + 12, z],
+        color: '#f6c15c',
+        maxRange: 3000
+      };
     } else if (kind === 'cloud') {
       item = {
         technique: 'cloudflight',
         seed: 55 + site[coll].length * 13,
-        center: [x, -180, z],
-        halfSize: [3200, 1300, 2800],
+        center: [x, y - 120, z],
+        halfSize: [2400, 1100, 2200],
         scale: 48,
         deckOffset: 240,
         yaw: 0,
@@ -1903,12 +1638,12 @@ export function createLevelEditor({
         shipTint: '#9c6d88'
       };
     }
+
     site[coll].push(item);
     selection = { kind: resolvedKind, index: site[coll].length - 1 };
-    addMenuEl.classList.remove('is-open');
     renderInspector();
-    notifyChange('site');
-    setStatus(`Added ${kind}`);
+    notifyChange('site', { rebuild3D: true });
+    setStatus(`Placed ${payload.debrisId || kind} at (${x}, ${y}, ${z})`);
   }
 
   function addNewSite() {
@@ -1937,17 +1672,24 @@ export function createLevelEditor({
       heroDebris: [],
       heroAsteroids: [],
       beacons: [
-        { id: `warp-${id}`, name: `Site 0${beat}`, subtitle: 'Warp Beacon', kind: 'warp', enabled: true, pos: [0, 12, 180], color: '#6ce4ff' }
+        {
+          id: `warp-${id}`,
+          name: `Site 0${beat}`,
+          subtitle: 'Warp Beacon',
+          kind: 'warp',
+          enabled: true,
+          pos: [0, 12, 180],
+          color: '#6ce4ff'
+        }
       ],
       volumetricClouds: []
     };
-    // Auto-link previous last beat if it had no nextSiteId
     const prev = sites[sites.length - 1];
     if (prev && !prev.nextSiteId) prev.nextSiteId = id;
     sites.push(newSite);
     renderTabs();
     switchToSite(id);
-    notifyChange('site');
+    notifyChange('site', { rebuild3D: true });
     setStatus(`Created Beat ${beat}`);
   }
 
@@ -1974,13 +1716,13 @@ export function createLevelEditor({
       entity.center[2] = lz;
     }
     renderInspector();
-    notifyChange('site');
-    setStatus(`Snapped to ship (${lx}, ${ly}, ${lz})`);
+    notifyChange(selection.kind === 'cloud' ? 'site' : 'object');
+    setStatus(`Moved to ship (${lx}, ${ly}, ${lz})`);
   }
 
   function duplicateSelected() {
     const map = getMap?.();
-    if (!map || !selection) return;
+    if (!map || !selection || selection.kind === 'arrival') return;
     const site = getActiveSite(map);
     const coll = SITE_ENTITY_COLLECTIONS[selection.kind];
     if (!site || !coll || !Array.isArray(site[coll])) return;
@@ -1997,20 +1739,20 @@ export function createLevelEditor({
     site[coll].push(copy);
     selection = { kind: selection.kind, index: site[coll].length - 1 };
     renderInspector();
-    notifyChange('site');
+    notifyChange('site', { rebuild3D: true });
     setStatus('Duplicated object');
   }
 
   function deleteSelected() {
     const map = getMap?.();
-    if (!map || !selection) return;
+    if (!map || !selection || selection.kind === 'arrival') return;
     const site = getActiveSite(map);
     const coll = SITE_ENTITY_COLLECTIONS[selection.kind];
     if (!site || !coll || !Array.isArray(site[coll])) return;
     site[coll].splice(selection.index, 1);
     selection = null;
     renderInspector();
-    notifyChange('site');
+    notifyChange('site', { rebuild3D: true });
     setStatus('Deleted object');
   }
 
@@ -2044,7 +1786,6 @@ export function createLevelEditor({
         setStatus(json.error || 'Save failed', true);
         return;
       }
-      // A save only covers edits that existed when the request started.
       if (unsaved.get(map) === revision) unsaved.delete(map);
       if (map !== getMap()) return;
       dirtyDotEl.classList.toggle('is-dirty', unsaved.has(map));
@@ -2054,7 +1795,7 @@ export function createLevelEditor({
     }
   }
 
-  // ======================== POINTER EVENTS: MAIN CANVAS ========================
+  // ======================== POINTER EVENTS: 2D SYSTEM MAP CANVAS ========================
   function findHit(mx, my) {
     for (let i = hitItems.length - 1; i >= 0; i--) {
       const it = hitItems[i];
@@ -2064,45 +1805,31 @@ export function createLevelEditor({
   }
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    addMenuEl.classList.remove('is-open');
+    if (viewMode !== 'system' || e.button !== 0) return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const hit = findHit(mx, my);
 
     if (hit) {
-      selection = hit.index !== undefined ? { kind: hit.kind, index: hit.index } : { kind: hit.kind, id: hit.id };
+      selection = { kind: hit.kind, id: hit.id };
       renderInspector();
-      dragState = {
-        type: 'item',
-        hit,
-        startX: mx,
-        startY: my,
-        moved: false
-      };
+      dragState = { type: 'item', hit, startX: mx, startY: my, moved: false };
       canvas.classList.add('is-dragging');
       canvas.setPointerCapture(e.pointerId);
-      draw();
+      drawSystem();
     } else {
       selection = null;
       renderInspector();
-      dragState = {
-        type: 'pan',
-        startX: mx,
-        startY: my,
-        origPanX: sysView.panX,
-        origPanY: sysView.panY,
-        origCx: siteView.cx,
-        origCz: siteView.cz
-      };
+      dragState = { type: 'pan', startX: mx, startY: my, origPanX: sysView.panX, origPanY: sysView.panY };
       canvas.classList.add('is-dragging');
       canvas.setPointerCapture(e.pointerId);
-      draw();
+      drawSystem();
     }
   });
 
   canvas.addEventListener('pointermove', (e) => {
+    if (viewMode !== 'system') return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -2110,16 +1837,11 @@ export function createLevelEditor({
     const h = rect.height;
     const map = getMap?.();
 
-    if (viewMode === 'site') {
-      const wp = siteScreenToWorld(mx, my, w, h);
-      coordPillEl.textContent = `XZ ${Math.round(wp.x)}u, ${Math.round(wp.z)}u`;
-    } else {
-      const cx = w * 0.5 + sysView.panX;
-      const cy = h * 0.5 + sysView.panY;
-      const r = Math.hypot(mx - cx, my - cy);
-      const d = sysPxToDist(r, getSysRadiusPx(w, h));
-      coordPillEl.textContent = `RANGE ${formatDistance(d)}`;
-    }
+    const cx = w * 0.5 + sysView.panX;
+    const cy = h * 0.5 + sysView.panY;
+    const r = Math.hypot(mx - cx, my - cy);
+    const d = sysPxToDist(r, getSysRadiusPx(w, h));
+    coordPillEl.textContent = `RANGE ${formatDistance(d)}`;
 
     if (!dragState) {
       canvas.classList.toggle('is-hovering', Boolean(findHit(mx, my)));
@@ -2127,105 +1849,71 @@ export function createLevelEditor({
     }
 
     if (dragState.type === 'pan') {
-      const dx = mx - dragState.startX;
-      const dy = my - dragState.startY;
-      if (viewMode === 'system') {
-        sysView.panX = dragState.origPanX + dx;
-        sysView.panY = dragState.origPanY + dy;
-      } else {
-        siteView.cx = dragState.origCx - dx / siteView.pxPerUnit;
-        siteView.cz = dragState.origCz - dy / siteView.pxPerUnit;
-      }
-      draw();
+      sysView.panX = dragState.origPanX + (mx - dragState.startX);
+      sysView.panY = dragState.origPanY + (my - dragState.startY);
+      drawSystem();
       return;
     }
 
     if (!map) return;
-    if (Math.hypot(mx - dragState.startX, my - dragState.startY) > 3) {
-      dragState.moved = true;
-    }
+    if (Math.hypot(mx - dragState.startX, my - dragState.startY) > 3) dragState.moved = true;
     if (!dragState.moved) return;
 
     const hit = dragState.hit;
-    if (viewMode === 'system') {
-      const cx = w * 0.5 + sysView.panX;
-      const cy = h * 0.5 + sysView.panY;
-      const maxR = getSysRadiusPx(w, h);
-
-      if (hit.kind === 'sun') {
+    const maxR = getSysRadiusPx(w, h);
+    if (hit.kind === 'sun') {
+      const ang = Math.atan2(my - cy, mx - cx);
+      const prev = normalize3(map.sky?.sunDir || [-0.58, 0.24, -0.78]);
+      const horiz = Math.sqrt(Math.max(0.05, 1 - prev[1] * prev[1]));
+      map.sky.sunDir = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
+      renderInspector();
+      notifyChange('sun', { drag: dragState });
+    } else if (hit.kind === 'celestial') {
+      const cel = (map.celestials || []).find((c) => c.id === hit.id);
+      if (cel) {
         const ang = Math.atan2(my - cy, mx - cx);
-        const prev = normalize3(map.sky?.sunDir || [-0.58, 0.24, -0.78]);
+        const dist = sysPxToDist(Math.hypot(mx - cx, my - cy), maxR);
+        const prev = normalize3(cel.direction || [0, 0, -1]);
         const horiz = Math.sqrt(Math.max(0.05, 1 - prev[1] * prev[1]));
-        map.sky.sunDir = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
+        cel.direction = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
+        cel.distance = Math.max((cel.radius || km(1000)) * 1.15, dist);
         renderInspector();
-        notifyChange('sun', dragState);
-      } else if (hit.kind === 'celestial') {
-        const cel = (map.celestials || []).find((c) => c.id === hit.id);
+        notifyChange('celestials', { drag: dragState });
+      }
+    } else if (hit.kind === 'site') {
+      const site = map.sites.find((s) => s.id === hit.id);
+      if (site?.anchor?.type === 'celestial') {
+        const resolved = resolveMapAnchors(map);
+        const cel = resolved.celestialsById.get(site.anchor.celestialId);
         if (cel) {
-          const ang = Math.atan2(my - cy, mx - cx);
-          const dist = sysPxToDist(Math.hypot(mx - cx, my - cy), maxR);
-          const prev = normalize3(cel.direction || [0, 0, -1]);
+          const celPt = sysWorldToScreen(resolveCelestialWorldPos(cel), w, h);
+          const ang = Math.atan2(my - celPt.y, mx - celPt.x);
+          const prev = normalize3(site.anchor.offsetDir || [0, 0.15, 0.98]);
           const horiz = Math.sqrt(Math.max(0.05, 1 - prev[1] * prev[1]));
-          cel.direction = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
-          cel.distance = Math.max((cel.radius || km(1000)) * 1.15, dist);
+          site.anchor.offsetDir = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
           renderInspector();
-          notifyChange('celestials', dragState);
-        }
-      } else if (hit.kind === 'site') {
-        const sites = map.sites;
-        const site = sites.find((s) => s.id === hit.id);
-        if (site?.anchor?.type === 'celestial') {
-          const resolved = resolveMapAnchors(map);
-          const cel = resolved.celestialsById.get(site.anchor.celestialId);
-          if (cel) {
-            const celPt = sysWorldToScreen(resolveCelestialWorldPos(cel), w, h);
-            const ang = Math.atan2(my - celPt.y, mx - celPt.x);
-            const prev = normalize3(site.anchor.offsetDir || [0, 0.15, 0.98]);
-            const horiz = Math.sqrt(Math.max(0.05, 1 - prev[1] * prev[1]));
-            site.anchor.offsetDir = [Math.cos(ang) * horiz, prev[1], Math.sin(ang) * horiz];
-            renderInspector();
-            notifyChange('site', dragState);
-          }
+          notifyChange('site', { drag: dragState });
         }
       }
-      return;
     }
-
-    // Site View object drag in XZ
-    const site = getActiveSite(map);
-    const entity = getSelectedSiteEntity(site);
-    if (!entity) return;
-    const wp = siteScreenToWorld(mx, my, w, h);
-    const snap = e.shiftKey ? 10 : 1;
-    const nx = Math.round(wp.x / snap) * snap;
-    const nz = Math.round(wp.z / snap) * snap;
-    const pos = entity.pos ?? entity.center;
-    if (!pos || (pos[0] === nx && pos[2] === nz)) return;
-    pos[0] = nx;
-    pos[2] = nz;
-    const xInp = inspectorEl.querySelector('[data-bind="ent-x"]');
-    const zInp = inspectorEl.querySelector('[data-bind="ent-z"]');
-    if (xInp) xInp.value = String(nx);
-    if (zInp) zInp.value = String(nz);
-    notifyChange(entity.center ? 'site' : 'object', dragState);
   });
 
   function finishDrag() {
-    const change = dragState?.change ?? elevDragState?.change;
+    const change = dragState?.change;
     dragState = null;
-    elevDragState = null;
     canvas.classList.remove('is-dragging');
-    if (change && change.map === getMap()) onMapChange?.(change);
+    if (change && change.map === getMap?.()) {
+      queueMapSync(change.kind);
+    }
   }
 
-  // Pointer capture also ends on cancellation or when the browser takes over.
   canvas.addEventListener('lostpointercapture', finishDrag);
-  elevCanvas.addEventListener('lostpointercapture', finishDrag);
 
   canvas.addEventListener('dblclick', (e) => {
+    if (viewMode !== 'system') return;
     const rect = canvas.getBoundingClientRect();
     const hit = findHit(e.clientX - rect.left, e.clientY - rect.top);
-    if (viewMode === 'system' && hit?.kind === 'site') {
+    if (hit?.kind === 'site') {
       switchToSite(hit.id);
     } else if (!hit) {
       fitCurrentView();
@@ -2235,58 +1923,14 @@ export function createLevelEditor({
   canvas.addEventListener(
     'wheel',
     (e) => {
+      if (viewMode !== 'system') return;
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-      if (viewMode === 'system') {
-        sysView.zoom = clamp(sysView.zoom * factor, 0.45, 3.2);
-      } else {
-        const rect = canvas.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        const before = siteScreenToWorld(mx, my, rect.width, rect.height);
-        siteView.pxPerUnit = clamp(siteView.pxPerUnit * factor, 0.03, 5.0);
-        const after = siteScreenToWorld(mx, my, rect.width, rect.height);
-        siteView.cx += before.x - after.x;
-        siteView.cz += before.z - after.z;
-      }
-      draw();
+      sysView.zoom = clamp(sysView.zoom * factor, 0.45, 3.2);
+      drawSystem();
     },
     { passive: false }
   );
-
-  // ======================== POINTER EVENTS: ELEVATION STRIP ========================
-  elevCanvas.addEventListener('pointerdown', (e) => {
-    const rect = elevCanvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    let best = null;
-    let bestD = 16;
-    for (const it of elevHitItems) {
-      const d = Math.hypot(mx - it.x, my - it.y);
-      if (d < bestD) {
-        bestD = d;
-        best = it;
-      }
-    }
-    if (!best) return;
-    selection = best.index !== undefined ? { kind: best.kind, index: best.index } : { kind: best.kind };
-    elevDragState = best;
-    elevCanvas.setPointerCapture(e.pointerId);
-    renderInspector();
-    draw();
-  });
-
-  elevCanvas.addEventListener('pointermove', (e) => {
-    if (!elevDragState) return;
-    const rect = elevCanvas.getBoundingClientRect();
-    const my = e.clientY - rect.top;
-    const yVal = Math.round(((elevDragState.midY - my) / Math.max(elevDragState.usableH, 1)) * elevDragState.maxY);
-    if (!elevDragState.pos || elevDragState.pos[1] === yVal) return;
-    elevDragState.pos[1] = yVal;
-    const yInp = inspectorEl.querySelector('[data-bind="ent-y"]');
-    if (yInp) yInp.value = String(yVal);
-    notifyChange(elevDragState.kind === 'cloud' ? 'site' : 'object', elevDragState);
-  });
 
   // ======================== CLICK DELEGATION ========================
   rootEl.addEventListener('click', (e) => {
@@ -2310,40 +1954,72 @@ export function createLevelEditor({
     if (pickSiteCard) {
       selection = { kind: 'site', id: pickSiteCard.dataset.lePickSite };
       renderInspector();
-      draw();
+      drawSystem();
       return;
     }
 
-    const addBtn = e.target.closest('[data-le-add]');
-    if (addBtn) {
-      addSiteObject(addBtn.dataset.leAdd);
+    const outlinerBtn = e.target.closest('[data-le-outliner-kind]');
+    if (outlinerBtn && viewMode === 'site') {
+      const kind = outlinerBtn.dataset.leOutlinerKind;
+      const idxRaw = outlinerBtn.dataset.leOutlinerIdx;
+      selection = idxRaw !== undefined ? { kind, index: Number(idxRaw) } : { kind };
+      viewport3d?.applySelection(selection);
+      viewport3d?.focusSelected();
+      renderInspector();
+      return;
+    }
+
+    const gizmoBtn = e.target.closest('[data-le-gizmo]');
+    if (gizmoBtn && viewport3d) {
+      viewport3d.setGizmoMode(gizmoBtn.dataset.leGizmo);
+      return;
+    }
+
+    const camBtn = e.target.closest('[data-le-cam]');
+    if (camBtn && viewport3d) {
+      viewport3d.setCameraPreset(camBtn.dataset.leCam);
       return;
     }
 
     const actBtn = e.target.closest('[data-le-action]');
-    if (!actBtn) {
-      if (!e.target.closest('[data-le-add-wrap]')) addMenuEl.classList.remove('is-open');
-      return;
-    }
+    if (!actBtn) return;
+
     const act = actBtn.dataset.leAction;
     if (act === 'close') close();
     else if (act === 'peek') {
       peek = !peek;
       rootEl.classList.toggle('is-peek', peek);
       peekBtn.classList.toggle('is-active', peek);
+      viewport3d?.setPeeking(peek);
+      if (peek) flushMapSync();
     } else if (act === 'fit') fitCurrentView();
-    else if (act === 'toggle-add') addMenuEl.classList.toggle('is-open');
-    else if (act === 'copy') copyMapJson();
+    else if (act === 'toggle-space') viewport3d?.toggleGizmoSpace();
+    else if (act === 'toggle-snap') {
+      if (viewport3d) viewport3d.setSnapEnabled(!viewport3d.getState().snapEnabled);
+    } else if (act === 'speed-up') viewport3d?.adjustFlySpeed(1.3);
+    else if (act === 'speed-down') viewport3d?.adjustFlySpeed(1 / 1.3);
+    else if (act === 'toggle-grid') {
+      show3DGrid = !show3DGrid;
+      gridBtnEl.classList.toggle('is-active', show3DGrid);
+      viewport3d?.setShowGrid(show3DGrid);
+    } else if (act === 'toggle-labels') {
+      show3DLabels = !show3DLabels;
+      labelsBtnEl.classList.toggle('is-active', show3DLabels);
+      viewport3d?.setShowLabels(show3DLabels);
+    } else if (act === 'copy') copyMapJson();
     else if (act === 'save') saveMapToDisk();
     else if (act === 'new-site') addNewSite();
     else if (act === 'deselect') {
       selection = null;
+      viewport3d?.applySelection(null);
       renderInspector();
-      draw();
+      drawSystem();
+    } else if (act === 'focus-sel') {
+      viewport3d?.focusSelected();
     } else if (act === 'snap-ship') snapSelectedToShip();
     else if (act === 'duplicate') duplicateSelected();
     else if (act === 'delete') deleteSelected();
-    else if (act === 'warp') {
+    else if (act === 'play') {
       const map = getMap?.();
       if (!map) return;
       const sites = map.sites;
@@ -2351,10 +2027,12 @@ export function createLevelEditor({
       if (viewMode === 'site') targetSite = getActiveSite(map);
       else if (selection?.kind === 'site') targetSite = sites.find((s) => s.id === selection.id);
       else targetSite = sites[0];
+
+      // Close editor cleanly (flushes edits to map) then launch/warp full-rendered gameplay at this site
+      close();
       if (targetSite) {
-        onTeleportToSite?.(targetSite);
-        setStatus(`Warped to ${targetSite.name || targetSite.id}`);
-        draw();
+        if (onPlaySite) onPlaySite(targetSite);
+        else onTeleportToSite?.(targetSite);
       }
     }
   });
@@ -2362,13 +2040,15 @@ export function createLevelEditor({
   window.addEventListener('resize', () => {
     if (!open) return;
     resizeCanvases();
-    draw();
+    drawSystem();
   });
 
   function show(initialSiteId = null) {
     open = true;
     rootEl.classList.add('is-open');
     const map = getMap?.();
+    dirtyDotEl.classList.toggle('is-dirty', Boolean(map && unsaved.has(map)));
+
     if (initialSiteId) {
       switchToSite(initialSiteId);
     } else if (viewMode === 'site' && map && map.sites.some((s) => s.id === activeSiteId)) {
@@ -2376,25 +2056,27 @@ export function createLevelEditor({
     } else {
       switchToSystem();
     }
+
     requestAnimationFrame(() => {
       resizeCanvases();
-      if (viewMode === 'site') fitCurrentView();
-      else draw();
+      if (viewMode === 'system') drawSystem();
     });
   }
 
   function close() {
     if (!open) return;
     finishDrag();
+    flushMapSync();
     open = false;
-    addMenuEl.classList.remove('is-open');
+    viewport3d?.setActive(false);
     rootEl.classList.remove('is-open');
     onClose?.();
   }
 
   function syncForMapChange() {
     finishDrag();
-    dirtyDotEl.classList.toggle('is-dirty', unsaved.has(getMap()));
+    pendingSync = null;
+    dirtyDotEl.classList.toggle('is-dirty', Boolean(getMap?.() && unsaved.has(getMap())));
     selection = null;
     activeSiteId = null;
     if (open) {
@@ -2407,8 +2089,22 @@ export function createLevelEditor({
     close,
     toggle: () => (open ? close() : show()),
     isOpen: () => open,
+    isPeeking: () => peek,
+    getViewMode: () => viewMode,
+    getViewport3DState: () => viewport3d?.getState() || null,
     syncForMapChange,
-    redraw: draw,
-    dispose: () => rootEl.remove()
+    redraw: () => {
+      if (viewMode === 'system') drawSystem();
+      else if (viewport3d && getMap?.()) {
+        const map = getMap();
+        const site = getActiveSite(map);
+        viewport3d.syncScene(map, site, selection, getShipLocalPoseForSite(map, site));
+      }
+    },
+    dispose: () => {
+      viewport3d?.dispose();
+      palette.dispose();
+      rootEl.remove();
+    }
   };
 }
